@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KompasStampEditor", "src\KompasStampEditor\KompasStampEditor.csproj", "{FE8D6719-FD85-44DE-9D1D-59E65A06B7F4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KompasStampEditor.Tests", "tests\KompasStampEditor.Tests\KompasStampEditor.Tests.csproj", "{B62AE85B-BEF7-4811-87C1-3BFC2369A191}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FE8D6719-FD85-44DE-9D1D-59E65A06B7F4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FE8D6719-FD85-44DE-9D1D-59E65A06B7F4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FE8D6719-FD85-44DE-9D1D-59E65A06B7F4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FE8D6719-FD85-44DE-9D1D-59E65A06B7F4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B62AE85B-BEF7-4811-87C1-3BFC2369A191}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B62AE85B-BEF7-4811-87C1-3BFC2369A191}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B62AE85B-BEF7-4811-87C1-3BFC2369A191}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B62AE85B-BEF7-4811-87C1-3BFC2369A191}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

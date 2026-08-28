@@ -1,0 +1,341 @@
+using System.Runtime.InteropServices;
+using KompasStampEditor.Models;
+
+namespace KompasStampEditor.Services;
+
+public sealed class KompasComGatewayFactory : IKompasGatewayFactory
+{
+    public IKompasGateway Create() => new KompasComGateway(new RotActiveObjectResolver(), new ProgIdComActivator());
+}
+
+public sealed class KompasComGateway : IKompasGateway
+{
+    private readonly IActiveObjectResolver _activeObjectResolver;
+    private readonly IComActivator _activator;
+    private KompasApplicationSession? _session;
+    private bool _disposed;
+
+    public KompasComGateway()
+        : this(new RotActiveObjectResolver(), new ProgIdComActivator())
+    {
+    }
+
+    public KompasComGateway(IActiveObjectResolver activeObjectResolver, IComActivator activator)
+    {
+        _activeObjectResolver = activeObjectResolver ?? throw new ArgumentNullException(nameof(activeObjectResolver));
+        _activator = activator ?? throw new ArgumentNullException(nameof(activator));
+    }
+
+    public ProcessingResult UpdateStamp(string filePath, IReadOnlyDictionary<string, string> stampValues)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ArgumentNullException.ThrowIfNull(stampValues);
+
+        var kindFromPath = DocumentKindExtensions.FromPath(filePath);
+        object? documents = null;
+        object? document = null;
+        object? stamp = null;
+
+        try
+        {
+            dynamic application = EnsureApplication();
+            documents = application.Documents;
+            dynamic dynamicDocuments = documents;
+            document = dynamicDocuments.Open(filePath, false, false);
+            if (document is null)
+            {
+                return Failure(filePath, kindFromPath, "Не удалось открыть документ");
+            }
+
+            dynamic dynamicDocument = document;
+            if (IsReadOnly(dynamicDocument))
+            {
+                return Failure(filePath, kindFromPath, "Файл только для чтения");
+            }
+
+            var documentKind = GetDocumentKind(dynamicDocument);
+            if (documentKind is not (DocumentKind.Drawing or DocumentKind.Fragment or DocumentKind.Specification))
+            {
+                return Failure(filePath, documentKind, $"Неподдерживаемый тип документа ({(int)documentKind})");
+            }
+
+            stamp = TryGetStamp(dynamicDocument, documentKind);
+            if (stamp is null)
+            {
+                return Failure(filePath, documentKind, "Штамп не найден в документе");
+            }
+
+            var failedFields = new List<string>();
+            foreach (var (fieldName, rawValue) in stampValues)
+            {
+                var field = StampFieldCatalog.All.FirstOrDefault(item =>
+                    string.Equals(item.Name, fieldName, StringComparison.Ordinal));
+                if (field is null || !TryWriteCell(
+                        stamp,
+                        field.CellNumber,
+                        StampValueSanitizer.Sanitize(fieldName, rawValue),
+                        documentKind == DocumentKind.Specification && field.LeftAlignInSpecifications))
+                {
+                    failedFields.Add(fieldName);
+                }
+            }
+
+            if (failedFields.Count > 0)
+            {
+                return Failure(
+                    filePath,
+                    documentKind,
+                    $"Не удалось обновить поля: {string.Join(", ", failedFields)}");
+            }
+
+            dynamic dynamicStamp = stamp;
+            dynamicStamp.Update();
+            dynamicDocument.Save();
+            return new(filePath, documentKind, true, "Успешно обновлено");
+        }
+        catch (Exception exception)
+        {
+            return Failure(filePath, kindFromPath, exception.Message);
+        }
+        finally
+        {
+            CloseWithoutPrompt(document);
+            ReleaseComObject(stamp);
+            ReleaseComObject(document);
+            ReleaseComObject(documents);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _session?.Dispose();
+        _session = null;
+    }
+
+    private object EnsureApplication()
+    {
+        _session ??= KompasApplicationSession.Connect(_activeObjectResolver, _activator);
+        return _session.Api7;
+    }
+
+    private static bool IsReadOnly(dynamic document)
+    {
+        try
+        {
+            return Convert.ToBoolean(document.ReadOnly);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static DocumentKind GetDocumentKind(dynamic document)
+    {
+        try
+        {
+            return Convert.ToInt32(document.DocumentType) switch
+            {
+                1 => DocumentKind.Drawing,
+                2 => DocumentKind.Fragment,
+                3 => DocumentKind.Specification,
+                _ => DocumentKind.Unknown,
+            };
+        }
+        catch
+        {
+            return DocumentKind.Unknown;
+        }
+    }
+
+    private static object? TryGetStamp(dynamic document, DocumentKind documentKind)
+    {
+        try
+        {
+            object? stamp = document.GetStamp();
+            if (stamp is not null)
+            {
+                return stamp;
+            }
+        }
+        catch
+        {
+            // Fall through to API-specific alternatives.
+        }
+
+        if (documentKind == DocumentKind.Specification)
+        {
+            object? description = null;
+            try
+            {
+                description = document.SpecificationDescription;
+                if (description is not null)
+                {
+                    dynamic dynamicDescription = description;
+                    object? stamp = dynamicDescription.Stamp;
+                    if (stamp is not null)
+                    {
+                        return stamp;
+                    }
+                }
+            }
+            catch
+            {
+                // Fall through to layout sheets.
+            }
+            finally
+            {
+                ReleaseComObject(description);
+            }
+        }
+
+        object? sheets = null;
+        object? sheet = null;
+        try
+        {
+            sheets = document.LayoutSheets;
+            dynamic dynamicSheets = sheets;
+            sheet = dynamicSheets.Item(0);
+            dynamic dynamicSheet = sheet;
+            return dynamicSheet.Stamp;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            ReleaseComObject(sheet);
+            ReleaseComObject(sheets);
+        }
+    }
+
+    private static bool TryWriteCell(object stamp, int cellNumber, string value, bool alignLeft)
+    {
+        object? text = null;
+        try
+        {
+            dynamic dynamicStamp = stamp;
+            text = dynamicStamp.Text(cellNumber);
+            if (text is not null)
+            {
+                dynamic dynamicText = text;
+                dynamicText.Str = value;
+                if (alignLeft)
+                {
+                    TryAlignLeft(text);
+                }
+
+                return true;
+            }
+        }
+        catch
+        {
+            // Try the API5-compatible setters below.
+        }
+        finally
+        {
+            ReleaseComObject(text);
+        }
+
+        try
+        {
+            dynamic dynamicStamp = stamp;
+            dynamicStamp.ksSetStampColumnText(cellNumber, value);
+            return true;
+        }
+        catch
+        {
+            // Try the final setter.
+        }
+
+        try
+        {
+            dynamic dynamicStamp = stamp;
+            dynamicStamp.SetText(cellNumber, value);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryAlignLeft(object text)
+    {
+        object? textLine = null;
+        try
+        {
+            dynamic dynamicText = text;
+            try
+            {
+                textLine = dynamicText.TextLine(0);
+            }
+            catch
+            {
+                textLine = dynamicText.GetTextLine(0);
+            }
+
+            if (textLine is null)
+            {
+                return false;
+            }
+
+            dynamic dynamicTextLine = textLine;
+            try
+            {
+                dynamicTextLine.Align = 0;
+            }
+            catch
+            {
+                dynamicTextLine.SetAlign(0);
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ReleaseComObject(textLine);
+        }
+    }
+
+    private static void CloseWithoutPrompt(object? document)
+    {
+        if (document is null)
+        {
+            return;
+        }
+
+        try
+        {
+            dynamic dynamicDocument = document;
+            dynamicDocument.Close(0);
+        }
+        catch
+        {
+            // The original processing error is more useful than a close error.
+        }
+    }
+
+    private static void ReleaseComObject(object? value)
+    {
+        if (value is not null && Marshal.IsComObject(value))
+        {
+            Marshal.FinalReleaseComObject(value);
+        }
+    }
+
+    private static ProcessingResult Failure(string filePath, DocumentKind kind, string message) =>
+        new(filePath, kind, false, message);
+}

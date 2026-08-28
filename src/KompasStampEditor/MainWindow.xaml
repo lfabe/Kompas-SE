@@ -1,0 +1,118 @@
+<Window x:Class="KompasStampEditor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="КОМПАС-3D: Массовое изменение штампов"
+        Width="900"
+        Height="780"
+        MinWidth="760"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Icon="Assets/kompas_icon.ico"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="InputArea" Grid.Row="0" Grid.RowSpan="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" Text="Папка с документами:" />
+                <TextBox x:Name="FolderTextBox" Grid.Column="1" Margin="0,0,10,0" />
+                <Button Grid.Column="2" Margin="0,0,10,0" Content="Обзор..." Click="BrowseFolder_Click" />
+                <CheckBox x:Name="SearchSubdirectoriesCheckBox" Grid.Column="3" Content="Искать в подкаталогах" />
+            </Grid>
+
+            <GroupBox Grid.Row="1" Margin="0,0,0,10" Header="Типы документов для обработки">
+                <StackPanel Margin="8" Orientation="Horizontal">
+                    <CheckBox x:Name="ProcessDrawingsCheckBox" Margin="0,0,24,0" Content="Чертежи и фрагменты (.cdw, .frw)" />
+                    <CheckBox x:Name="ProcessSpecificationsCheckBox" Content="Спецификации (.spw)" />
+                </StackPanel>
+            </GroupBox>
+
+            <TabControl Grid.Row="2" Margin="0,0,0,10">
+                <TabItem Header="Основные поля">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl Margin="10" ItemsSource="{Binding Fields}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="110" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock VerticalAlignment="Center" Text="{Binding Definition.Name, StringFormat={}{0}:}" />
+                                        <TextBox Grid.Column="1"
+                                                 Margin="0,0,10,0"
+                                                 MaxLength="{Binding Definition.MaxLength}"
+                                                 LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
+                                                 Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
+                                        <CheckBox Grid.Column="2" Content="Применить" IsChecked="{Binding Apply}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+
+            <StackPanel Grid.Row="3" Margin="0,0,0,10" Orientation="Horizontal">
+                <Button Margin="0,0,10,0" Content="Сохранить шаблон" Click="SaveTemplate_Click" />
+                <Button Margin="0,0,10,0" Content="Загрузить шаблон" Click="LoadTemplate_Click" />
+                <Button Margin="0,0,10,0" Content="Очистить все" Click="ClearAll_Click" />
+                <Button Content="Применить все" Click="ApplyAll_Click" />
+            </StackPanel>
+        </Grid>
+
+        <ProgressBar x:Name="ProcessingProgressBar" Grid.Row="4" Height="20" Minimum="0" Maximum="100" />
+        <TextBlock x:Name="StatusTextBlock" Grid.Row="5" Margin="0,6,0,8" Text="Загрузка настроек..." />
+
+        <Grid Grid.Row="6">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Margin="0,0,0,5" Text="Результаты обработки:" />
+            <TextBox x:Name="ResultTextBox"
+                     Grid.Row="1"
+                     Padding="6"
+                     FontFamily="Consolas"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     HorizontalScrollBarVisibility="Auto"
+                     VerticalScrollBarVisibility="Auto"
+                     TextWrapping="NoWrap" />
+            <Grid Grid.Row="2" Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="StartButton" Content="Начать обработку" Click="StartProcessing_Click" IsEnabled="False" />
+                <Button x:Name="ExitButton" Grid.Column="2" Content="Выход" Click="Exit_Click" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>
+
