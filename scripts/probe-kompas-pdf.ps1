@@ -329,7 +329,10 @@ namespace KompasPdfProbe
         private static extern int CLSIDFromProgIDEx(string progId, out Guid classId);
 
         [DllImport("oleaut32.dll", PreserveSig = false)]
-        private static extern void GetActiveObject(ref Guid classId, IntPtr reserved, out object instance);
+        private static extern void GetActiveObject(
+            ref Guid classId,
+            IntPtr reserved,
+            [MarshalAs(UnmanagedType.IUnknown)] out object instance);
 
         public static object TryGet(string progId)
         {
@@ -367,8 +370,12 @@ $ownedProcess = $null
 $parameterRestorations = [System.Collections.Generic.List[object]]::new()
 $probeResult = [ordered]@{
     ApplicationVersion = $null
+    ApplicationVersionError = $null
     PdfFilter = $null
     PdfCommand = $null
+    FilterCandidates = @()
+    GetFilterErrorCount = 0
+    GetFilterErrorSamples = @()
     ConverterParameterProperties = @()
     AllPagesProperty = $null
     AllPagesValue = $null
@@ -402,13 +409,19 @@ try {
     }
 
     $api7 = Invoke-ComMethod $api5 'ksGetApplication7'
-    $probeResult.ApplicationVersion = [string](Get-ComPropertyValue $api7 'Version')
+    try {
+        $probeResult.ApplicationVersion = [string](Get-ComPropertyValue $api7 'Version')
+    }
+    catch {
+        $probeResult.ApplicationVersionError = $_.Exception.Message
+    }
     $previousHideMessage = [int](Get-ComPropertyValue $api7 'HideMessage')
     $hideMessageRead = $true
     Set-ComPropertyValue $api7 'HideMessage' 1
     $converter = Get-ComPropertyValue $api7 'Converter'
 
     $filters = [System.Collections.Generic.List[object]]::new()
+    $filterErrors = [System.Collections.Generic.List[object]]::new()
     for ($candidate = 0; $candidate -le 512; $candidate++) {
         try {
             $command = 0
@@ -418,11 +431,22 @@ try {
             }
         }
         catch {
-            # Unsupported document types are expected during enumeration.
+            $filterErrors.Add([ordered]@{
+                Candidate = $candidate
+                Error = $_.Exception.Message
+            })
         }
     }
 
+    $probeResult.FilterCandidates = $filters
+    $probeResult.GetFilterErrorCount = $filterErrors.Count
+    $probeResult.GetFilterErrorSamples = @($filterErrors | Select-Object -First 5)
+
     $pdfFilter = @($filters | Where-Object { $_.Filter -match '(?i)\*\.pdf' } | Select-Object -First 1)
+    if ($filters.Count -eq 0 -and $filterErrors.Count -ne 0) {
+        throw "IConverter.GetFilter failed for every candidate 0..512. First error: $($filterErrors[0].Error)"
+    }
+
     if ($pdfFilter.Count -ne 1 -or $pdfFilter[0].Command -eq 0) {
         throw 'KOMPAS v24 did not expose a nonzero PDF converter command through IConverter.GetFilter(0..512, $true, [ref]$command).'
     }
