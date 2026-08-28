@@ -45,6 +45,116 @@ function Write-ProbeReport {
     return $reportPath
 }
 
+function Add-ProbeBlocker {
+    param(
+        [System.Collections.IDictionary]$Result,
+        [string]$Message
+    )
+
+    if ([string]::IsNullOrWhiteSpace([string]$Result.Blocker)) {
+        $Result.Blocker = $Message
+    }
+    else {
+        $Result.Blocker = "$($Result.Blocker) Cleanup failure: $Message"
+    }
+}
+
+function Get-KompasExecutablePath {
+    $classId = (Get-Item -LiteralPath 'Registry::HKEY_CLASSES_ROOT\KOMPAS.Application.5\CLSID').GetValue('')
+    if ([string]::IsNullOrWhiteSpace([string]$classId)) {
+        throw 'KOMPAS.Application.5 has no CLSID registration.'
+    }
+
+    $serverCommand = (Get-Item -LiteralPath ("Registry::HKEY_CLASSES_ROOT\CLSID\$classId\LocalServer32")).GetValue('')
+    if ([string]::IsNullOrWhiteSpace([string]$serverCommand)) {
+        throw "KOMPAS.Application.5 CLSID $classId has no LocalServer32 registration."
+    }
+
+    if ($serverCommand -match '^\s*"(?<path>[^"]+\.exe)"') {
+        return $Matches.path
+    }
+
+    if ($serverCommand -match '^\s*(?<path>[^\s]+\.exe)') {
+        return $Matches.path
+    }
+
+    throw "Could not determine the KOMPAS executable from LocalServer32: $serverCommand"
+}
+
+function Start-OwnedKompasProcess {
+    $executablePath = Get-KompasExecutablePath
+    $process = Start-Process -FilePath $executablePath -WindowStyle Hidden -PassThru
+    $process.Refresh()
+    return [ordered]@{
+        Id = $process.Id
+        StartTimeUtc = $process.StartTime.ToUniversalTime().ToString('O')
+        ExecutablePath = $executablePath
+    }
+}
+
+function Get-ActiveApi5ForOwnedProcess {
+    param(
+        [int]$ProcessId,
+        [int]$TimeoutSeconds = 30
+    )
+
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $api5 = [KompasPdfProbe.Rot]::TryGet('KOMPAS.Application.5')
+        if ($null -ne $api5) {
+            return $api5
+        }
+
+        $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($null -eq $process -or $process.HasExited) {
+            throw "Probe-owned KOMPAS process $ProcessId exited before registering KOMPAS.Application.5."
+        }
+
+        Start-Sleep -Milliseconds 500
+    }
+    while ([DateTime]::UtcNow -lt $deadline)
+
+    throw "Probe-owned KOMPAS process $ProcessId did not register KOMPAS.Application.5 within $TimeoutSeconds seconds."
+}
+
+function Stop-OwnedKompasProcess {
+    param([System.Collections.IDictionary]$OwnedProcess)
+
+    $result = [ordered]@{
+        Attempted = $false
+        ProcessId = $OwnedProcess.Id
+        Exited = $false
+        Error = $null
+    }
+
+    try {
+        $process = Get-Process -Id $OwnedProcess.Id -ErrorAction SilentlyContinue
+        if ($null -eq $process -or $process.HasExited) {
+            $result.Exited = $true
+            return $result
+        }
+
+        $process.Refresh()
+        $actualStartTime = $process.StartTime.ToUniversalTime().ToString('O')
+        if ($process.ProcessName -ne 'KOMPAS' -or $actualStartTime -ne $OwnedProcess.StartTimeUtc) {
+            throw "PID $($OwnedProcess.Id) no longer identifies the probe-owned KOMPAS process."
+        }
+
+        $result.Attempted = $true
+        $process.Kill()
+        if (-not $process.WaitForExit(15000)) {
+            throw "Probe-owned KOMPAS process $($OwnedProcess.Id) did not exit within 15 seconds."
+        }
+
+        $result.Exited = $true
+    }
+    catch {
+        $result.Error = $_.Exception.Message
+    }
+
+    return $result
+}
+
 function Get-ComPropertyNames {
     param([object]$Object)
 
@@ -253,6 +363,7 @@ $parameters = $null
 $ownsApplication = $false
 $previousHideMessage = 0
 $hideMessageRead = $false
+$ownedProcess = $null
 $parameterRestorations = [System.Collections.Generic.List[object]]::new()
 $probeResult = [ordered]@{
     ApplicationVersion = $null
@@ -269,7 +380,9 @@ $probeResult = [ordered]@{
     SaveAsCreatedPdf = $false
     SaveAsChangedPathName = $null
     SaveAsResults = @()
-    DialogsObserved = $false
+    DialogsObserved = 'unknown'
+    OwnedProcess = $null
+    Cleanup = $null
     Blocker = $null
 }
 
@@ -282,8 +395,10 @@ try {
 
     $api5 = [KompasPdfProbe.Rot]::TryGet('KOMPAS.Application.5')
     if ($null -eq $api5) {
-        $api5 = [Activator]::CreateInstance([type]::GetTypeFromProgID('KOMPAS.Application.5', $true))
+        $ownedProcess = Start-OwnedKompasProcess
+        $probeResult.OwnedProcess = $ownedProcess
         $ownsApplication = $true
+        $api5 = Get-ActiveApi5ForOwnedProcess $ownedProcess.Id
     }
 
     $api7 = Invoke-ComMethod $api5 'ksGetApplication7'
@@ -353,9 +468,16 @@ try {
     $probeResult.SaveAsResults = $saveAsResults
     $probeResult.SaveAsCreatedPdf = @($saveAsResults | Where-Object CreatedPdf).Count -eq 2
     $probeResult.SaveAsChangedPathName = @($saveAsResults | Where-Object ChangedPathName).Count -gt 0
+    if (@($saveAsResults | Where-Object { -not $_.CreatedPdf -or $_.ChangedPathName }).Count -ne 0) {
+        throw 'IKompasDocument.SaveAs did not create a valid PDF while preserving the copied document PathName for every fallback test.'
+    }
+
+    if (@($convertResults | Where-Object { -not $_.CreatedPdf -or $_.ChangedPathName }).Count -ne 0) {
+        throw 'IConverter.Convert did not produce a quiet PDF while preserving the opened document PathName for every copied source.'
+    }
 }
 catch {
-    $probeResult.Blocker = $_.Exception.Message
+    Add-ProbeBlocker $probeResult $_.Exception.Message
 }
 finally {
     for ($index = $parameterRestorations.Count - 1; $index -ge 0; $index--) {
@@ -363,7 +485,7 @@ finally {
     }
     try {
         if ($hideMessageRead -and $null -ne $api7) {
-            $api7.HideMessage = $previousHideMessage
+            Set-ComPropertyValue $api7 'HideMessage' $previousHideMessage
         }
     }
     finally {
@@ -373,9 +495,7 @@ finally {
                     [void](Invoke-ComMethod $api5 'Quit')
                 }
                 catch {
-                    if ([string]::IsNullOrWhiteSpace([string]$probeResult.Blocker)) {
-                        $probeResult.Blocker = "Unable to quit the probe-owned KOMPAS instance: $($_.Exception.Message)"
-                    }
+                    Add-ProbeBlocker $probeResult "Unable to quit the probe-owned KOMPAS instance: $($_.Exception.Message)"
                 }
             }
         }
@@ -384,6 +504,13 @@ finally {
             Release-ComObject $converter
             Release-ComObject $api7
             Release-ComObject $api5
+            if ($null -ne $ownedProcess) {
+                $cleanup = Stop-OwnedKompasProcess $ownedProcess
+                $probeResult.Cleanup = $cleanup
+                if (-not $cleanup.Exited) {
+                    Add-ProbeBlocker $probeResult "Unable to terminate probe-owned KOMPAS process $($ownedProcess.Id): $($cleanup.Error)"
+                }
+            }
         }
     }
 }
@@ -394,8 +521,4 @@ $probeResult | ConvertTo-Json -Depth 8
 
 if (-not [string]::IsNullOrWhiteSpace([string]$probeResult.Blocker)) {
     throw $probeResult.Blocker
-}
-
-if (@($probeResult.ConvertResults | Where-Object { -not $_.CreatedPdf -or $_.ChangedPathName }).Count -ne 0) {
-    throw 'IConverter.Convert did not produce a quiet PDF while preserving the opened document PathName for every copied source.'
 }

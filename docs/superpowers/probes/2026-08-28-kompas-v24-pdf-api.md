@@ -2,21 +2,32 @@
 
 ```json
 {
-  "ConvertChangedPathName": null,
+  "PdfCommand": null,
+  "SaveAsCreatedPdf": false,
+  "SaveAsChangedPathName": null,
   "ConvertReturnValue": null,
   "AllPagesProperty": null,
-  "SaveAsCreatedPdf": false,
-  "ConverterParameterProperties": [],
-  "Blocker": "Exception calling \"InvokeMethod\" with \"3\" argument(s): \"COM target does not implement IDispatch.\"",
-  "SingleFileValue": null,
-  "SaveAsChangedPathName": null,
+  "ApplicationVersion": null,
   "SaveAsResults": [],
-  "DialogsObserved": false,
-  "PdfCommand": null,
-  "PdfFilter": null,
-  "SingleFileProperty": null,
-  "AllPagesValue": null,
+  "DialogsObserved": "unknown",
+  "OwnedProcess": {
+    "Id": 24068,
+    "StartTimeUtc": "2026-08-28T21:03:13.2918163Z",
+    "ExecutablePath": "C:\\Program Files\\ASCON\\KOMPAS-3D v24\\Bin\\KOMPAS.Exe"
+  },
   "ConvertResults": [],
-  "ApplicationVersion": null
+  "SingleFileProperty": null,
+  "ConverterParameterProperties": [],
+  "Cleanup": {
+    "Attempted": true,
+    "ProcessId": 24068,
+    "Exited": true,
+    "Error": null
+  },
+  "ConvertChangedPathName": null,
+  "PdfFilter": null,
+  "Blocker": "Exception calling \"TryGet\" with \"1\" argument(s): \"Specified OLE variant is invalid.\"",
+  "SingleFileValue": null,
+  "AllPagesValue": null
 }
 ```
