@@ -5,28 +5,44 @@ namespace KompasStampEditor.Services;
 
 public sealed class KompasComGatewayFactory : IKompasGatewayFactory
 {
-    public IKompasGateway Create() => new KompasComGateway(new RotActiveObjectResolver(), new ProgIdComActivator());
+    public IKompasGateway Create() => new KompasComGateway(
+        new RotActiveObjectResolver(),
+        new ProgIdComActivator(),
+        new KompasPdfExporter(new PdfFilePublisher()));
 }
 
 public sealed class KompasComGateway : IKompasGateway
 {
     private readonly IActiveObjectResolver _activeObjectResolver;
     private readonly IComActivator _activator;
+    private readonly IPdfExporter _pdfExporter;
     private KompasApplicationSession? _session;
     private bool _disposed;
 
     public KompasComGateway()
-        : this(new RotActiveObjectResolver(), new ProgIdComActivator())
+        : this(new RotActiveObjectResolver(), new ProgIdComActivator(), new KompasPdfExporter(new PdfFilePublisher()))
     {
     }
 
     public KompasComGateway(IActiveObjectResolver activeObjectResolver, IComActivator activator)
+        : this(activeObjectResolver, activator, new KompasPdfExporter(new PdfFilePublisher()))
+    {
+    }
+
+    public KompasComGateway(
+        IActiveObjectResolver activeObjectResolver,
+        IComActivator activator,
+        IPdfExporter pdfExporter)
     {
         _activeObjectResolver = activeObjectResolver ?? throw new ArgumentNullException(nameof(activeObjectResolver));
         _activator = activator ?? throw new ArgumentNullException(nameof(activator));
+        _pdfExporter = pdfExporter ?? throw new ArgumentNullException(nameof(pdfExporter));
     }
 
-    public ProcessingResult UpdateStamp(string filePath, IReadOnlyDictionary<string, string> stampValues)
+    public ProcessingResult UpdateStamp(
+        string filePath,
+        IReadOnlyDictionary<string, string> stampValues,
+        string? pdfOutputPath = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -92,7 +108,23 @@ public sealed class KompasComGateway : IKompasGateway
             dynamic dynamicStamp = stamp;
             dynamicStamp.Update();
             dynamicDocument.Save();
-            return new(filePath, documentKind, true, "Успешно обновлено");
+
+            if (string.IsNullOrWhiteSpace(pdfOutputPath))
+            {
+                return ProcessingResult.SuccessWithoutPdf(filePath, documentKind);
+            }
+
+            try
+            {
+                var pdfResult = _pdfExporter.Export(application, document, filePath, documentKind, pdfOutputPath);
+                return pdfResult.Success
+                    ? ProcessingResult.SuccessWithPdf(filePath, documentKind, pdfOutputPath, pdfResult.Message)
+                    : ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, pdfResult.Message);
+            }
+            catch (Exception exception)
+            {
+                return ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, exception.Message);
+            }
         }
         catch (Exception exception)
         {
@@ -337,5 +369,5 @@ public sealed class KompasComGateway : IKompasGateway
     }
 
     private static ProcessingResult Failure(string filePath, DocumentKind kind, string message) =>
-        new(filePath, kind, false, message);
+        ProcessingResult.StampFailure(filePath, kind, message);
 }

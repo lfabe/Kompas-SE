@@ -16,5 +16,6 @@
 
   <ItemGroup>
     <Resource Include="Assets\kompas_icon.ico" />
+    <InternalsVisibleTo Include="KompasStampEditor.Tests" />
   </ItemGroup>
 </Project>

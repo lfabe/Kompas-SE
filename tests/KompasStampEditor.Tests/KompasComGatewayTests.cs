@@ -1,3 +1,4 @@
+using KompasStampEditor.Models;
 using KompasStampEditor.Services;
 using Xunit;
 
@@ -26,6 +27,80 @@ public sealed class KompasComGatewayTests
         Assert.True(document.Stamp.Updated);
         Assert.True(document.Saved);
         Assert.Equal(0, document.CloseMode);
+        Assert.Equal(PdfExportStatus.NotRequested, result.PdfStatus);
+    }
+
+    [Fact]
+    public void UpdateStamp_SavesBeforePdfExportAndReturnsPdfSuccess()
+    {
+        var calls = new List<string>();
+        var document = new FakeKompasDocument(calls) { DocumentType = 1 };
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        var pdfExporter = new FakePdfExporter(calls, PdfExportResult.Succeeded("PDF ok"));
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(api5),
+            new StubComActivator(null),
+            pdfExporter);
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string> { ["Литера"] = "А" },
+            @"E:\PDF\drawing.pdf");
+
+        Assert.Equal(["Save", "PdfExport", "Close"], calls.Where(x => x is "Save" or "PdfExport" or "Close"));
+        Assert.Equal(ProcessingOutcome.Success, result.Outcome);
+        Assert.Equal(PdfExportStatus.Succeeded, result.PdfStatus);
+        Assert.Equal(@"E:\PDF\drawing.pdf", result.PdfPath);
+    }
+
+    [Fact]
+    public void UpdateStamp_ReturnsPartialSuccessWhenPdfExportFails()
+    {
+        var calls = new List<string>();
+        var document = new FakeKompasDocument(calls) { DocumentType = 1 };
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        var pdfExporter = new FakePdfExporter(calls, PdfExportResult.Failed("disk full"));
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(api5),
+            new StubComActivator(null),
+            pdfExporter);
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string> { ["Литера"] = "А" },
+            @"E:\PDF\drawing.pdf");
+
+        Assert.Equal(ProcessingOutcome.PartialSuccess, result.Outcome);
+        Assert.True(result.StampUpdated);
+        Assert.False(result.PdfCreated);
+        Assert.Equal(PdfExportStatus.Failed, result.PdfStatus);
+        Assert.Equal("disk full", result.PdfMessage);
+        Assert.True(document.Saved);
+        Assert.Equal(0, document.CloseMode);
+    }
+
+    [Fact]
+    public void UpdateStamp_DoesNotInvokePdfExportWhenStampFails()
+    {
+        var calls = new List<string>();
+        var document = new FakeKompasDocument(calls) { DocumentType = 1 };
+        document.Stamp.FailingCells.Add(110);
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        var pdfExporter = new FakePdfExporter(calls, PdfExportResult.Succeeded());
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(api5),
+            new StubComActivator(null),
+            pdfExporter);
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string> { ["Разработал"] = "Иванов" },
+            @"E:\PDF\drawing.pdf");
+
+        Assert.Equal(ProcessingOutcome.Failed, result.Outcome);
+        Assert.False(document.Saved);
+        Assert.DoesNotContain("PdfExport", calls);
+        Assert.Equal(PdfExportStatus.NotRequested, result.PdfStatus);
     }
 
     [Fact]
@@ -190,6 +265,20 @@ public sealed class KompasComGatewayTests
     }
 }
 
+public sealed class FakePdfExporter(List<string>? callLog, PdfExportResult result) : IPdfExporter
+{
+    public PdfExportResult Export(
+        object application,
+        object document,
+        string sourceFilePath,
+        DocumentKind kind,
+        string outputPath)
+    {
+        callLog?.Add("PdfExport");
+        return result;
+    }
+}
+
 public sealed class FakeKompasApplication
 {
     public FakeKompasApplication(FakeKompasDocument document)
@@ -250,7 +339,7 @@ public sealed class FakeKompasDocuments(FakeKompasDocument document)
     public FakeKompasDocument Open(string path, bool visible, bool readOnly) => document;
 }
 
-public sealed class FakeKompasDocument
+public sealed class FakeKompasDocument(List<string>? callLog = null)
 {
     public bool ReadOnly { get; set; }
 
@@ -264,9 +353,17 @@ public sealed class FakeKompasDocument
 
     public FakeStamp GetStamp() => Stamp;
 
-    public void Save() => Saved = true;
+    public void Save()
+    {
+        Saved = true;
+        callLog?.Add("Save");
+    }
 
-    public void Close(int mode) => CloseMode = mode;
+    public void Close(int mode)
+    {
+        CloseMode = mode;
+        callLog?.Add("Close");
+    }
 }
 
 public sealed class FakeStamp

@@ -5,15 +5,15 @@ namespace KompasStampEditor.Services;
 public sealed class DocumentProcessingService(IKompasGatewayFactory gatewayFactory)
 {
     public Task<IReadOnlyList<ProcessingResult>> ProcessAsync(
-        IReadOnlyList<string> files,
+        IReadOnlyList<DocumentProcessingItem> items,
         IReadOnlyDictionary<string, string> stampValues,
         IProgress<ProcessingProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(stampValues);
 
-        if (files.Count == 0)
+        if (items.Count == 0)
         {
             return Task.FromResult<IReadOnlyList<ProcessingResult>>([]);
         }
@@ -22,7 +22,7 @@ public sealed class DocumentProcessingService(IKompasGatewayFactory gatewayFacto
             TaskCreationOptions.RunContinuationsAsynchronously);
 
         var thread = new Thread(() => ProcessOnStaThread(
-            files,
+            items,
             stampValues,
             progress,
             cancellationToken,
@@ -37,8 +37,22 @@ public sealed class DocumentProcessingService(IKompasGatewayFactory gatewayFacto
         return completion.Task;
     }
 
-    private void ProcessOnStaThread(
+    public Task<IReadOnlyList<ProcessingResult>> ProcessAsync(
         IReadOnlyList<string> files,
+        IReadOnlyDictionary<string, string> stampValues,
+        IProgress<ProcessingProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        return ProcessAsync(
+            files.Select(path => new DocumentProcessingItem(path, null)).ToArray(),
+            stampValues,
+            progress,
+            cancellationToken);
+    }
+
+    private void ProcessOnStaThread(
+        IReadOnlyList<DocumentProcessingItem> items,
         IReadOnlyDictionary<string, string> stampValues,
         IProgress<ProcessingProgress>? progress,
         CancellationToken cancellationToken,
@@ -46,29 +60,28 @@ public sealed class DocumentProcessingService(IKompasGatewayFactory gatewayFacto
     {
         try
         {
-            var results = new List<ProcessingResult>(files.Count);
+            var results = new List<ProcessingResult>(items.Count);
             using (var gateway = gatewayFactory.Create())
             {
-                for (var index = 0; index < files.Count; index++)
+                for (var index = 0; index < items.Count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var filePath = files[index];
+                    var item = items[index];
                     ProcessingResult result;
                     try
                     {
-                        result = gateway.UpdateStamp(filePath, stampValues);
+                        result = gateway.UpdateStamp(item.SourcePath, stampValues, item.PdfOutputPath);
                     }
                     catch (Exception exception)
                     {
-                        result = new(
-                            filePath,
-                            DocumentKindExtensions.FromPath(filePath),
-                            false,
+                        result = ProcessingResult.StampFailure(
+                            item.SourcePath,
+                            DocumentKindExtensions.FromPath(item.SourcePath),
                             exception.Message);
                     }
 
                     results.Add(result);
-                    progress?.Report(new(index + 1, files.Count, result));
+                    progress?.Report(new(index + 1, items.Count, result));
                 }
             }
 

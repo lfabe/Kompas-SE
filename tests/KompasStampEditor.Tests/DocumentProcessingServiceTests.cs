@@ -14,7 +14,7 @@ public sealed class DocumentProcessingServiceTests
         var service = new DocumentProcessingService(new FakeGatewayFactory(gateway));
 
         var results = await service.ProcessAsync(
-            [@"D:\a.cdw", @"D:\b.spw"],
+            new string[] { @"D:\a.cdw", @"D:\b.spw" },
             new Dictionary<string, string> { ["Разработал"] = "Иванов" },
             new InlineProgress<ProcessingProgress>(progressEvents.Add));
 
@@ -26,13 +26,35 @@ public sealed class DocumentProcessingServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_PassesPdfPathAndContinuesAfterPartialResult()
+    {
+        var gateway = new FakeGateway(partialPath: @"D:\a.cdw");
+        var service = new DocumentProcessingService(new FakeGatewayFactory(gateway));
+
+        var results = await service.ProcessAsync(
+            new DocumentProcessingItem[]
+            {
+                new(@"D:\a.cdw", @"E:\PDF\a.pdf"),
+                new(@"D:\b.spw", @"E:\PDF\b.pdf"),
+            },
+            new Dictionary<string, string> { ["Разработал"] = "Иванов" });
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal(ProcessingOutcome.PartialSuccess, results[0].Outcome);
+        Assert.Equal(2, gateway.Calls.Count);
+        Assert.Equal(@"E:\PDF\a.pdf", gateway.Calls[0].PdfOutputPath);
+        Assert.Equal(@"E:\PDF\b.pdf", gateway.Calls[1].PdfOutputPath);
+        Assert.Equal(ProcessingOutcome.Success, results[1].Outcome);
+    }
+
+    [Fact]
     public async Task ProcessAsync_ConvertsPerFileExceptionAndContinues()
     {
         var gateway = new FakeGateway(@"D:\broken.cdw");
         var service = new DocumentProcessingService(new FakeGatewayFactory(gateway));
 
         var results = await service.ProcessAsync(
-            [@"D:\broken.cdw", @"D:\good.frw"],
+            new string[] { @"D:\broken.cdw", @"D:\good.frw" },
             new Dictionary<string, string> { ["Литера"] = "А" });
 
         Assert.False(results[0].Success);
@@ -47,7 +69,7 @@ public sealed class DocumentProcessingServiceTests
         var factory = new FakeGatewayFactory(new FakeGateway());
         var service = new DocumentProcessingService(factory);
 
-        var results = await service.ProcessAsync([], new Dictionary<string, string>());
+        var results = await service.ProcessAsync(Array.Empty<string>(), new Dictionary<string, string>());
 
         Assert.Empty(results);
         Assert.Equal(0, factory.CreateCount);
@@ -63,7 +85,7 @@ public sealed class DocumentProcessingServiceTests
         var service = new DocumentProcessingService(new FakeGatewayFactory(gateway));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ProcessAsync(
-            [@"D:\drawing.cdw"],
+            new string[] { @"D:\drawing.cdw" },
             new Dictionary<string, string> { ["Литера"] = "А" }));
 
         Assert.Equal("silent state restore failed", exception.Message);
@@ -85,7 +107,7 @@ public sealed class DocumentProcessingServiceTests
         }
     }
 
-    private sealed class FakeGateway(string? pathToThrow = null) : IKompasGateway
+    private sealed class FakeGateway(string? pathToThrow = null, string? partialPath = null) : IKompasGateway
     {
         public ApartmentState ApartmentState { get; private set; }
 
@@ -93,15 +115,30 @@ public sealed class DocumentProcessingServiceTests
 
         public Exception? DisposeException { get; init; }
 
-        public ProcessingResult UpdateStamp(string filePath, IReadOnlyDictionary<string, string> stampValues)
+        public List<(string FilePath, string? PdfOutputPath)> Calls { get; } = [];
+
+        public ProcessingResult UpdateStamp(
+            string filePath,
+            IReadOnlyDictionary<string, string> stampValues,
+            string? pdfOutputPath = null)
         {
             ApartmentState = Thread.CurrentThread.GetApartmentState();
+            Calls.Add((filePath, pdfOutputPath));
+
             if (string.Equals(filePath, pathToThrow, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("test failure");
             }
 
-            return new(filePath, DocumentKindExtensions.FromPath(filePath), true, "Успешно обновлено");
+            var kind = DocumentKindExtensions.FromPath(filePath);
+            if (string.Equals(filePath, partialPath, StringComparison.Ordinal))
+            {
+                return ProcessingResult.PartialPdfFailure(filePath, kind, pdfOutputPath ?? string.Empty, "pdf failed");
+            }
+
+            return pdfOutputPath is not null
+                ? ProcessingResult.SuccessWithPdf(filePath, kind, pdfOutputPath, "PDF ok")
+                : ProcessingResult.SuccessWithoutPdf(filePath, kind);
         }
 
         public void Dispose()

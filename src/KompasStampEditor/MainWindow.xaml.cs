@@ -198,23 +198,68 @@ public partial class MainWindow : Window
             return;
         }
 
+        IReadOnlyList<DocumentProcessingItem> items;
+        string? pdfFolder = null;
+        if (ExportPdfCheckBox.IsChecked == true)
+        {
+            var pdfDialog = new OpenFolderDialog
+            {
+                Title = "Выбор папки для сохранения PDF",
+            };
+
+            if (pdfDialog.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            pdfFolder = pdfDialog.FolderName;
+            try
+            {
+                items = PdfExportPathPlanner.Plan(folder, pdfFolder, files);
+            }
+            catch (Exception exception)
+            {
+                ShowError($"Не удалось подготовить пути PDF:\n{exception.Message}");
+                return;
+            }
+        }
+        else
+        {
+            items = files.Select(path => new DocumentProcessingItem(path, null)).ToArray();
+        }
+
         await SaveSettingsAsync();
-        BeginBatchLog(folder, files, values.Keys);
+        BeginBatchLog(folder, files, values.Keys, pdfFolder);
         SetProcessingState(true);
 
         try
         {
             var progress = new Progress<ProcessingProgress>(UpdateProgress);
-            var results = await _processingService.ProcessAsync(files, values, progress);
-            var successCount = results.Count(result => result.Success);
+            var results = await _processingService.ProcessAsync(items, values, progress);
+            var summary = ProcessingSummary.From(results);
+
             AppendResult("--------------------------------------------------");
-            AppendResult($"Обработка завершена. Успешно: {successCount}/{results.Count}");
-            MessageBox.Show(
-                this,
-                $"Обработка завершена. Успешно обработано: {successCount} из {results.Count}.",
-                "Готово",
-                MessageBoxButton.OK,
-                successCount == results.Count ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            AppendResult($"Обработка завершена. Всего: {summary.Total}");
+            AppendResult($"  - Штампы обновлены: {summary.StampsUpdated}/{summary.Total}");
+            if (pdfFolder is not null)
+            {
+                AppendResult($"  - PDF созданы: {summary.PdfsCreated}/{summary.StampsUpdated}");
+                AppendResult($"  - Ошибки PDF: {summary.PdfFailures}");
+            }
+            AppendResult($"  - Ошибки изменения штампа: {summary.StampFailures}");
+
+            var summaryText = $"Обработка завершена.\n" +
+                $"Штампы обновлены: {summary.StampsUpdated} из {summary.Total}.\n" +
+                (pdfFolder is not null
+                    ? $"PDF созданы: {summary.PdfsCreated} из {summary.StampsUpdated}.\nОшибки PDF: {summary.PdfFailures}.\n"
+                    : string.Empty) +
+                $"Ошибки изменения штампа: {summary.StampFailures}.";
+
+            var icon = (summary.StampFailures == 0 && summary.PdfFailures == 0)
+                ? MessageBoxImage.Information
+                : MessageBoxImage.Warning;
+
+            MessageBox.Show(this, summaryText, "Готово", MessageBoxButton.OK, icon);
         }
         catch (Exception exception)
         {
@@ -331,10 +376,14 @@ public partial class MainWindow : Window
             },
             StringComparer.Ordinal);
 
-    private void BeginBatchLog(string folder, IReadOnlyList<string> files, IEnumerable<string> fieldNames)
+    private void BeginBatchLog(string folder, IReadOnlyList<string> files, IEnumerable<string> fieldNames, string? pdfFolder)
     {
         ResultTextBox.Clear();
         AppendResult($"Начало обработки папки: {folder}");
+        if (!string.IsNullOrWhiteSpace(pdfFolder))
+        {
+            AppendResult($"Папка для PDF: {pdfFolder}");
+        }
         AppendResult($"Найдено файлов: {files.Count}");
         AppendResult($"  - Чертежей: {files.Count(path => Path.GetExtension(path).Equals(".cdw", StringComparison.OrdinalIgnoreCase))}");
         AppendResult($"  - Фрагментов: {files.Count(path => Path.GetExtension(path).Equals(".frw", StringComparison.OrdinalIgnoreCase))}");
@@ -348,8 +397,23 @@ public partial class MainWindow : Window
         ProcessingProgressBar.Value = progress.Total == 0 ? 0 : progress.Current * 100d / progress.Total;
         StatusTextBlock.Text = $"Обработано: {progress.Current} из {progress.Total}";
         var result = progress.Result;
-        var status = result.Success ? "✓" : "✗";
-        AppendResult($"{status} [{result.DocumentKind.ToDisplayName()}] {Path.GetFileName(result.FilePath)}: {result.Message}");
+        var status = result.Outcome switch
+        {
+            ProcessingOutcome.Success => "✓",
+            ProcessingOutcome.PartialSuccess => "⚠",
+            _ => "✗",
+        };
+
+        var details = result.Outcome switch
+        {
+            ProcessingOutcome.Success when result.PdfCreated && result.PdfPath is not null =>
+                $"{result.Message}: {Path.GetFileName(result.PdfPath)}",
+            ProcessingOutcome.PartialSuccess when !string.IsNullOrWhiteSpace(result.PdfMessage) =>
+                $"{result.Message}: {result.PdfMessage}",
+            _ => result.Message,
+        };
+
+        AppendResult($"{status} [{result.DocumentKind.ToDisplayName()}] {Path.GetFileName(result.FilePath)}: {details}");
     }
 
     private void SetProcessingState(bool isProcessing)

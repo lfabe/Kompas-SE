@@ -43,9 +43,14 @@
             </Grid>
 
             <GroupBox Grid.Row="1" Margin="0,0,0,10" Header="Типы документов для обработки">
-                <StackPanel Margin="8" Orientation="Horizontal">
-                    <CheckBox x:Name="ProcessDrawingsCheckBox" Margin="0,0,24,0" Content="Чертежи и фрагменты (.cdw, .frw)" />
-                    <CheckBox x:Name="ProcessSpecificationsCheckBox" Content="Спецификации (.spw)" />
+                <StackPanel Margin="8">
+                    <StackPanel Orientation="Horizontal">
+                        <CheckBox x:Name="ProcessDrawingsCheckBox" Margin="0,0,24,0" Content="Чертежи и фрагменты (.cdw, .frw)" />
+                        <CheckBox x:Name="ProcessSpecificationsCheckBox" Content="Спецификации (.spw)" />
+                    </StackPanel>
+                    <CheckBox x:Name="ExportPdfCheckBox"
+                              Margin="0,8,0,0"
+                              Content="Экспортировать успешно обработанные документы в PDF" />
                 </StackPanel>
             </GroupBox>
 
