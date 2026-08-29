@@ -1,0 +1,30 @@
+using KompasStampEditor.Services;
+using Xunit;
+
+namespace KompasStampEditor.Tests;
+
+public sealed class StampDateValueTests
+{
+    [Theory]
+    [InlineData("29.08.2026", "29.08.2026")]
+    [InlineData(" 1.2.2026 ", "01.02.2026")]
+    [InlineData("", "")]
+    public void TryNormalize_AcceptsSupportedDates(string input, string expected)
+    {
+        Assert.True(StampDateValue.TryNormalize(input, out var actual));
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("31.02.26")]
+    [InlineData("29.02.25")]
+    [InlineData("29.08.26")]
+    [InlineData("31.02.2026")]
+    [InlineData("29.02.2025")]
+    [InlineData("2026-08-29")]
+    [InlineData("текст")]
+    public void TryNormalize_RejectsInvalidDates(string input)
+    {
+        Assert.False(StampDateValue.TryNormalize(input, out _));
+    }
+}

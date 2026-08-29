@@ -116,6 +116,10 @@ public partial class MainWindow : Window
                 if (template.TryGetValue(field.Definition.Name, out var state))
                 {
                     field.Value = state.Value;
+                    if (field.Definition.HasDate && state.DateValue is not null)
+                    {
+                        field.DateValue = state.DateValue;
+                    }
                     field.Apply = state.Apply;
                 }
             }
@@ -133,6 +137,10 @@ public partial class MainWindow : Window
         foreach (var field in Fields)
         {
             field.Value = string.Empty;
+            if (field.Definition.HasDate)
+            {
+                field.DateValue = string.Empty;
+            }
             field.Apply = false;
         }
     }
@@ -162,7 +170,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        var values = CaptureSelectedValues();
+        Dictionary<string, string> values;
+        try
+        {
+            values = CaptureSelectedValues();
+        }
+        catch (FormatException exception)
+        {
+            ShowWarning(exception.Message);
+            return;
+        }
         if (values.Count == 0)
         {
             ShowWarning("Не выбрано ни одного поля для изменения.");
@@ -340,6 +357,12 @@ public partial class MainWindow : Window
             if (_settings.LastValues.TryGetValue(field.Definition.Name, out var state))
             {
                 field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, state.Value);
+                if (field.Definition.HasDate && state.DateValue is not null)
+                {
+                    field.DateValue = StampDateValue.TryNormalize(state.DateValue, out var normalizedDate)
+                        ? normalizedDate
+                        : state.DateValue;
+                }
                 field.Apply = state.Apply;
             }
         }
@@ -365,20 +388,47 @@ public partial class MainWindow : Window
         field =>
         {
             field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, field.Value);
-            return new TemplateFieldState { Value = field.Value, Apply = field.Apply };
+            return new TemplateFieldState
+            {
+                Value = field.Value,
+                DateValue = field.Definition.HasDate ? field.DateValue : null,
+                Apply = field.Apply,
+            };
         },
         StringComparer.Ordinal);
 
-    private Dictionary<string, string> CaptureSelectedValues() => Fields
-        .Where(field => field.Apply)
-        .ToDictionary(
-            field => field.Definition.Name,
-            field =>
+    private Dictionary<string, string> CaptureSelectedValues()
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var field in Fields.Where(field => field.Apply))
+        {
+            field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, field.Value);
+            values[field.Definition.Name] = field.Value;
+
+            if (field.Definition.HasDate)
             {
-                field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, field.Value);
-                return field.Value;
-            },
-            StringComparer.Ordinal);
+                if (!StampDateValue.TryNormalize(field.DateValue, out var normalizedDate))
+                {
+                    throw new FormatException(
+                        $"Некорректная дата в строке «{field.Definition.Name}». Используйте формат ДД.ММ.ГГГГ.");
+                }
+
+                field.DateValue = normalizedDate;
+                values[field.Definition.DateValueKey] = normalizedDate;
+            }
+        }
+
+        return values;
+    }
+
+    private void FieldDateTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: StampFieldInput field } &&
+            StampDateValue.TryNormalize(field.DateValue, out var normalizedDate))
+        {
+            field.DateValue = normalizedDate;
+        }
+    }
 
     private void BeginBatchLog(string folder, IReadOnlyList<string> files, IEnumerable<string> fieldNames, string? pdfFolder)
     {

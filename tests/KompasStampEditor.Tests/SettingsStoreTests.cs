@@ -41,7 +41,7 @@ public sealed class SettingsStoreTests : IDisposable
             ProcessSpecifications = true,
             LastValues = new Dictionary<string, TemplateFieldState>
             {
-                ["Разработал"] = new() { Value = "Иванов", Apply = true },
+                ["Разработал"] = new() { Value = "Иванов", DateValue = "29.08.2026", Apply = true },
             },
         };
 
@@ -52,6 +52,7 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Null(result.Warning);
         Assert.True(result.CanSave);
         Assert.Equal("Иванов", result.Settings.LastValues["Разработал"].Value);
+        Assert.Equal("29.08.2026", result.Settings.LastValues["Разработал"].DateValue);
         Assert.True(json.RootElement.TryGetProperty("last_values", out _));
         Assert.True(json.RootElement.TryGetProperty("search_subdirs", out _));
         Assert.False(json.RootElement.TryGetProperty("LastValues", out _));

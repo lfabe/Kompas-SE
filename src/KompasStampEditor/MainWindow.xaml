@@ -57,26 +57,57 @@
             <TabControl Grid.Row="2" Margin="0,0,0,10">
                 <TabItem Header="Основные поля">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl Margin="10" ItemsSource="{Binding Fields}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,3">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="140" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="110" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock VerticalAlignment="Center" Text="{Binding Definition.Name, StringFormat={}{0}:}" />
-                                        <TextBox Grid.Column="1"
-                                                 Margin="0,0,10,0"
-                                                 MaxLength="{Binding Definition.MaxLength}"
-                                                 LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
-                                                 Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
-                                        <CheckBox Grid.Column="2" Content="Применить" IsChecked="{Binding Apply}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <StackPanel Margin="10">
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="140" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="110" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock FontWeight="SemiBold" Text="Должность" />
+                                <TextBlock Grid.Column="1" FontWeight="SemiBold" Text="Фамилия / значение" />
+                                <TextBlock Grid.Column="2" FontWeight="SemiBold" Text="Дата" />
+                                <TextBlock Grid.Column="3" FontWeight="SemiBold" Text="Применить" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding Fields}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="140" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="120" />
+                                                <ColumnDefinition Width="110" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock VerticalAlignment="Center" Text="{Binding Definition.Name, StringFormat={}{0}:}" />
+                                            <TextBox Grid.Column="1"
+                                                     Margin="0,0,10,0"
+                                                     MaxLength="{Binding Definition.MaxLength}"
+                                                     LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
+                                                     Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Grid.Column="2"
+                                                     Margin="0,0,10,0"
+                                                     MaxLength="10"
+                                                     LostKeyboardFocus="FieldDateTextBox_LostKeyboardFocus"
+                                                     Text="{Binding DateValue, UpdateSourceTrigger=PropertyChanged}">
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Definition.HasDate}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
+                                            <CheckBox Grid.Column="3" Content="Применить" IsChecked="{Binding Apply}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </ScrollViewer>
                 </TabItem>
             </TabControl>

@@ -86,12 +86,35 @@ public sealed class KompasComGateway : IKompasGateway
             foreach (var (fieldName, rawValue) in stampValues)
             {
                 var field = StampFieldCatalog.All.FirstOrDefault(item =>
-                    string.Equals(item.Name, fieldName, StringComparison.Ordinal));
-                if (field is null || !TryWriteCell(
+                    string.Equals(item.Name, fieldName, StringComparison.Ordinal) ||
+                    string.Equals(item.DateValueKey, fieldName, StringComparison.Ordinal));
+                if (field is null)
+                {
+                    failedFields.Add(fieldName);
+                    continue;
+                }
+
+                var isDate = string.Equals(field.DateValueKey, fieldName, StringComparison.Ordinal);
+                var cellNumber = isDate ? field.DateCellNumber : field.CellNumber;
+                string value;
+                if (isDate)
+                {
+                    if (!StampDateValue.TryNormalize(rawValue, out value))
+                    {
+                        failedFields.Add(fieldName);
+                        continue;
+                    }
+                }
+                else
+                {
+                    value = StampValueSanitizer.Sanitize(field.Name, rawValue);
+                }
+
+                if (cellNumber is null || !TryWriteCell(
                         stamp,
-                        field.CellNumber,
-                        StampValueSanitizer.Sanitize(fieldName, rawValue),
-                        documentKind == DocumentKind.Specification && field.LeftAlignInSpecifications))
+                        cellNumber.Value,
+                        value,
+                        !isDate && documentKind == DocumentKind.Specification && field.LeftAlignInSpecifications))
                 {
                     failedFields.Add(fieldName);
                 }

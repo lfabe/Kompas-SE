@@ -21,4 +21,20 @@ public sealed class StampFieldCatalogTests
         Assert.Equal(140, actual["Изм."]);
         Assert.Equal(160, actual["Номер ИИ"]);
     }
+
+    [Fact]
+    public void All_ContainsStandardDateCellsForSignaturesAndChangeRow()
+    {
+        var actual = StampFieldCatalog.All.ToDictionary(field => field.Name, field => field.DateCellNumber);
+
+        Assert.Equal(130, actual["Разработал"]);
+        Assert.Equal(131, actual["Проверил"]);
+        Assert.Equal(132, actual["Т.контр."]);
+        Assert.Equal(134, actual["Н.контр."]);
+        Assert.Equal(135, actual["Утвердил"]);
+        Assert.Equal(150, actual["Изм."]);
+        Assert.Null(actual["Литера"]);
+        Assert.Null(actual["Организация"]);
+        Assert.Null(actual["Номер ИИ"]);
+    }
 }

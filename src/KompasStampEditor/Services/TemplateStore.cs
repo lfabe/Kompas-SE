@@ -47,8 +47,26 @@ public static class TemplateStore
                 item => new TemplateFieldState
                 {
                     Value = StampValueSanitizer.Sanitize(item.Key, item.Value.Value),
+                    DateValue = StampFieldCatalog.Get(item.Key).HasDate
+                        ? NormalizeDate(item.Key, item.Value.DateValue)
+                        : null,
                     Apply = item.Value.Apply,
                 },
                 StringComparer.Ordinal);
+    }
+
+    private static string? NormalizeDate(string fieldName, string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (StampDateValue.TryNormalize(value, out var normalized))
+        {
+            return normalized;
+        }
+
+        throw new InvalidDataException($"Некорректная дата для поля «{fieldName}»: {value}");
     }
 }

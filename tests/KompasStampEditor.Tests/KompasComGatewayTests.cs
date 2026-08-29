@@ -31,6 +31,46 @@ public sealed class KompasComGatewayTests
     }
 
     [Fact]
+    public void UpdateStamp_WritesSignatureAndChangeDatesToStandardCells()
+    {
+        var document = new FakeKompasDocument { DocumentType = 1 };
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        using var gateway = new KompasComGateway(new StubActiveObjectResolver(api5), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string>
+            {
+                [StampFieldCatalog.Get("Разработал").DateValueKey] = "29.08.2026",
+                [StampFieldCatalog.Get("Изм.").DateValueKey] = "01.09.2026",
+            });
+
+        Assert.True(result.Success);
+        Assert.Equal("29.08.2026", document.Stamp.Values[130]);
+        Assert.Equal("01.09.2026", document.Stamp.Values[150]);
+        Assert.True(document.Saved);
+    }
+
+    [Fact]
+    public void UpdateStamp_DoesNotSaveWhenDateIsInvalid()
+    {
+        var document = new FakeKompasDocument { DocumentType = 1 };
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        using var gateway = new KompasComGateway(new StubActiveObjectResolver(api5), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string>
+            {
+                [StampFieldCatalog.Get("Разработал").DateValueKey] = "31.02.2026",
+            });
+
+        Assert.False(result.Success);
+        Assert.Contains("Разработал (дата)", result.Message);
+        Assert.False(document.Saved);
+    }
+
+    [Fact]
     public void UpdateStamp_SavesBeforePdfExportAndReturnsPdfSuccess()
     {
         var calls = new List<string>();
