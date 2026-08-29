@@ -12,6 +12,9 @@ namespace KompasStampEditor;
 
 public partial class MainWindow : Window
 {
+    private const string KompasConnectionMessage =
+        "Подключение к КОМПАС-3D… Запуск или подключение может занять несколько секунд.";
+
     private readonly SettingsStore _settingsStore = new();
     private readonly DocumentProcessingService _processingService = new(new KompasComGatewayFactory());
     private AppSettings _settings = new();
@@ -231,6 +234,7 @@ public partial class MainWindow : Window
         await SaveSettingsAsync();
         BeginBatchLog(folder, files, values.Keys, pdfFolder);
         SetProcessingState(true);
+        ShowKompasConnectionStatus();
 
         try
         {
@@ -394,6 +398,7 @@ public partial class MainWindow : Window
 
     private void UpdateProgress(ProcessingProgress progress)
     {
+        ProcessingProgressBar.IsIndeterminate = false;
         ProcessingProgressBar.Value = progress.Total == 0 ? 0 : progress.Current * 100d / progress.Total;
         StatusTextBlock.Text = $"Обработано: {progress.Current} из {progress.Total}";
         var result = progress.Result;
@@ -424,9 +429,18 @@ public partial class MainWindow : Window
         ExitButton.IsEnabled = !isProcessing;
         if (!isProcessing)
         {
+            ProcessingProgressBar.IsIndeterminate = false;
             ProcessingProgressBar.Value = 0;
             StatusTextBlock.Text = "Готов к работе";
         }
+    }
+
+    private void ShowKompasConnectionStatus()
+    {
+        ProcessingProgressBar.Value = 0;
+        ProcessingProgressBar.IsIndeterminate = true;
+        StatusTextBlock.Text = KompasConnectionMessage;
+        AppendResult(KompasConnectionMessage);
     }
 
     private void AppendResult(string message)
