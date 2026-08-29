@@ -10,6 +10,9 @@ public static class StampDateValue
         "d.M.yyyy",
     ];
 
+    public static string Format(DateOnly value) =>
+        value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+
     public static bool TryNormalize(string? value, out string normalized)
     {
         var text = value?.Trim() ?? string.Empty;
@@ -26,7 +29,7 @@ public static class StampDateValue
                 DateTimeStyles.None,
                 out var date))
         {
-            normalized = date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+            normalized = Format(date);
             return true;
         }
 

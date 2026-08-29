@@ -421,9 +421,21 @@ public partial class MainWindow : Window
         return values;
     }
 
-    private void FieldDateTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    private void FieldDatePicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is TextBox { DataContext: StampFieldInput field } &&
+        if (sender is DatePicker
+            {
+                DataContext: StampFieldInput field,
+                SelectedDate: DateTime selectedDate,
+            })
+        {
+            field.DateValue = StampDateValue.Format(DateOnly.FromDateTime(selectedDate));
+        }
+    }
+
+    private void FieldDatePicker_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is DatePicker { DataContext: StampFieldInput field } &&
             StampDateValue.TryNormalize(field.DateValue, out var normalizedDate))
         {
             field.DateValue = normalizedDate;

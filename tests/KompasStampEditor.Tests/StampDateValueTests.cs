@@ -5,6 +5,14 @@ namespace KompasStampEditor.Tests;
 
 public sealed class StampDateValueTests
 {
+    [Fact]
+    public void Format_UsesDayMonthAndFourDigitYear()
+    {
+        var value = new DateOnly(2026, 8, 9);
+
+        Assert.Equal("09.08.2026", StampDateValue.Format(value));
+    }
+
     [Theory]
     [InlineData("29.08.2026", "29.08.2026")]
     [InlineData(" 1.2.2026 ", "01.02.2026")]

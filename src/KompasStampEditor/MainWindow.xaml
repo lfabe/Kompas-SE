@@ -86,13 +86,20 @@
                                                      MaxLength="{Binding Definition.MaxLength}"
                                                      LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
                                                      Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
-                                            <TextBox Grid.Column="2"
-                                                     Margin="0,0,10,0"
-                                                     MaxLength="10"
-                                                     LostKeyboardFocus="FieldDateTextBox_LostKeyboardFocus"
-                                                     Text="{Binding DateValue, UpdateSourceTrigger=PropertyChanged}">
-                                                <TextBox.Style>
-                                                    <Style TargetType="TextBox">
+                                            <DatePicker Grid.Column="2"
+                                                        Margin="0,0,10,0"
+                                                        Language="ru-RU"
+                                                        LostKeyboardFocus="FieldDatePicker_LostKeyboardFocus"
+                                                        SelectedDateChanged="FieldDatePicker_SelectedDateChanged"
+                                                        SelectedDateFormat="Short"
+                                                        Text="{Binding DateValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                                <DatePicker.Resources>
+                                                    <Style TargetType="{x:Type DatePickerTextBox}">
+                                                        <Setter Property="MaxLength" Value="10" />
+                                                    </Style>
+                                                </DatePicker.Resources>
+                                                <DatePicker.Style>
+                                                    <Style TargetType="DatePicker">
                                                         <Setter Property="Visibility" Value="Visible" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding Definition.HasDate}" Value="False">
@@ -100,8 +107,8 @@
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </TextBox.Style>
-                                            </TextBox>
+                                                </DatePicker.Style>
+                                            </DatePicker>
                                             <CheckBox Grid.Column="3" Content="Применить" IsChecked="{Binding Apply}" />
                                         </Grid>
                                     </DataTemplate>
