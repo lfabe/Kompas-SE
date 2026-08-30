@@ -32,9 +32,19 @@ public sealed class StampFieldCatalogTests
         Assert.Equal(132, actual["Т.контр."]);
         Assert.Equal(134, actual["Н.контр."]);
         Assert.Equal(135, actual["Утвердил"]);
-        Assert.Equal(150, actual["Изм."]);
+        Assert.Equal(180, actual["Изм."]);
         Assert.Null(actual["Литера"]);
         Assert.Null(actual["Организация"]);
         Assert.Null(actual["Номер ИИ"]);
+    }
+
+    [Fact]
+    public void All_ProvidesReadableDisplayNamesWithoutChangingLegacyNames()
+    {
+        Assert.Equal("Технический контроль", StampFieldCatalog.Get("Т.контр.").DisplayName);
+        Assert.Equal("Нормоконтроль", StampFieldCatalog.Get("Н.контр.").DisplayName);
+        Assert.Equal("Изменение", StampFieldCatalog.Get("Изм.").DisplayName);
+        Assert.Equal("Номер извещения", StampFieldCatalog.Get("Номер ИИ").DisplayName);
+        Assert.Equal("Разработал", StampFieldCatalog.Get("Разработал").DisplayName);
     }
 }

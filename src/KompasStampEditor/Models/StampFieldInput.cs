@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace KompasStampEditor.Models;
@@ -13,9 +12,7 @@ public sealed class StampFieldInput : INotifyPropertyChanged
     public StampFieldInput(StampFieldDefinition definition)
     {
         Definition = definition;
-        _dateValue = definition.HasDate
-            ? DateTime.Today.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
-            : string.Empty;
+        _dateValue = string.Empty;
     }
 
     public StampFieldDefinition Definition { get; }

@@ -39,6 +39,7 @@ public sealed class SettingsStoreTests : IDisposable
             MaxFilesLimit = 123,
             ProcessDrawings = false,
             ProcessSpecifications = true,
+            SelectedTemplateName = "Проект А",
             LastValues = new Dictionary<string, TemplateFieldState>
             {
                 ["Разработал"] = new() { Value = "Иванов", DateValue = "29.08.2026", Apply = true },
@@ -53,7 +54,9 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.True(result.CanSave);
         Assert.Equal("Иванов", result.Settings.LastValues["Разработал"].Value);
         Assert.Equal("29.08.2026", result.Settings.LastValues["Разработал"].DateValue);
+        Assert.Equal("Проект А", result.Settings.SelectedTemplateName);
         Assert.True(json.RootElement.TryGetProperty("last_values", out _));
+        Assert.True(json.RootElement.TryGetProperty("selected_template", out _));
         Assert.True(json.RootElement.TryGetProperty("search_subdirs", out _));
         Assert.False(json.RootElement.TryGetProperty("LastValues", out _));
     }
@@ -74,6 +77,23 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Null(result.Warning);
         Assert.Equal("D:/345/КД", result.Settings.LastFolder);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ClearsDatesSavedByTheOldAutomaticBehavior()
+    {
+        await File.WriteAllTextAsync(_settingsPath, """
+            {
+              "last_values": {
+                "Разработал": { "value": "Иванов", "date": "30.08.2026", "apply": true }
+              }
+            }
+            """);
+
+        var result = await new SettingsStore(_settingsPath).LoadAsync();
+
+        Assert.Equal(string.Empty, result.Settings.LastValues["Разработал"].DateValue);
+        Assert.Equal(AppSettings.CurrentDateInputVersion, result.Settings.DateInputVersion);
     }
 
     [Fact]

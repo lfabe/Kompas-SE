@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using KompasStampEditor.Models;
 using KompasStampEditor.Services;
 using Microsoft.Win32;
@@ -16,11 +17,20 @@ public partial class MainWindow : Window
         "Подключение к КОМПАС-3D… Запуск или подключение может занять несколько секунд.";
 
     private readonly SettingsStore _settingsStore = new();
+    private readonly NamedTemplateStore _namedTemplateStore = new();
     private readonly DocumentProcessingService _processingService = new(new KompasComGatewayFactory());
     private AppSettings _settings = new();
+    private NamedTemplateCatalog _templateCatalog = new();
+    private CancellationTokenSource? _scanCancellation;
+    private IReadOnlyList<string> _scannedFiles = [];
+    private SearchSnapshot? _scannedSnapshot;
     private bool _canSaveSettings = true;
+    private bool _settingsLoaded;
+    private bool _isScanning;
+    private bool _suppressTemplateSelection;
     private bool _isProcessing;
     private bool _allowClose;
+    private string? _scanError;
 
     public MainWindow()
     {
@@ -31,18 +41,38 @@ public partial class MainWindow : Window
 
     public ObservableCollection<StampFieldInput> Fields { get; }
 
+    public ObservableCollection<string> TemplateNames { get; } = [];
+
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         var result = await _settingsStore.LoadAsync();
-        _settings = result.Settings;
+        _settings = StartupSettingsPolicy.CreateSessionSettings(result.Settings);
         _canSaveSettings = result.CanSave;
         ApplySettingsToControls();
-        StartButton.IsEnabled = true;
-        StatusTextBlock.Text = result.Warning ?? "Готов к работе";
+
+        string? templateWarning = null;
+        try
+        {
+            _templateCatalog = await _namedTemplateStore.LoadAsync();
+        }
+        catch (Exception exception)
+        {
+            _templateCatalog = new();
+            templateWarning = $"Не удалось загрузить именованные шаблоны: {exception.Message}";
+        }
+
+        PopulateTemplateNames(_settings.SelectedTemplateName);
+        _settingsLoaded = true;
+        await RefreshDocumentScanAsync(immediate: true);
 
         if (result.Warning is not null)
         {
             MessageBox.Show(this, result.Warning, "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        if (templateWarning is not null)
+        {
+            MessageBox.Show(this, templateWarning, "Шаблоны", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -68,37 +98,72 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SaveTemplate_Click(object sender, RoutedEventArgs e)
+    private void FieldSelectionHeader_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog
-        {
-            Title = "Сохранить шаблон",
-            Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*",
-            DefaultExt = ".json",
-            AddExtension = true,
-        };
+        StampFieldSelection.ToggleAll(Fields);
+        UpdateReadyState();
+    }
 
-        if (dialog.ShowDialog(this) != true)
+    private void ClearForm_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var field in Fields)
+        {
+            field.Apply = false;
+            field.Value = string.Empty;
+            field.DateValue = string.Empty;
+        }
+
+        UpdateReadyState();
+    }
+
+    private async void SaveNamedTemplate_Click(object sender, RoutedEventArgs e)
+    {
+        var currentName = TemplateComboBox.SelectedItem as string ?? "Новый шаблон";
+        await SaveNamedTemplateAsAsync(currentName);
+    }
+
+    private async Task SaveNamedTemplateAsAsync(string suggestedName)
+    {
+        var dialog = new TemplateNameDialog("Сохранить шаблон", suggestedName) { Owner = this };
+        if (dialog.ShowDialog() != true)
         {
             return;
         }
 
-        try
+        var name = dialog.TemplateName;
+        if (_templateCatalog.Templates.ContainsKey(name) &&
+            !string.Equals(name, TemplateComboBox.SelectedItem as string, StringComparison.OrdinalIgnoreCase) &&
+            MessageBox.Show(
+                this,
+                $"Шаблон «{name}» уже существует. Перезаписать его?",
+                "Шаблоны",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
         {
-            await TemplateStore.SaveAsync(dialog.FileName, CaptureFieldStates());
-            ShowInformation("Шаблон сохранён.");
+            return;
         }
-        catch (Exception exception)
-        {
-            ShowError($"Не удалось сохранить шаблон:\n{exception.Message}");
-        }
+
+        _templateCatalog.Templates[name] = CaptureFieldStates();
+        await SaveTemplateCatalogAsync(name);
+        ShowInformation($"Шаблон «{name}» сохранён.");
     }
 
-    private async void LoadTemplate_Click(object sender, RoutedEventArgs e)
+    private void TemplateMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (TemplateMenuButton.ContextMenu is null)
+        {
+            return;
+        }
+
+        TemplateMenuButton.ContextMenu.PlacementTarget = TemplateMenuButton;
+        TemplateMenuButton.ContextMenu.IsOpen = true;
+    }
+
+    private async void ImportTemplate_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Загрузить шаблон",
+            Title = "Импортировать шаблон",
             Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*",
             CheckFileExists = true,
         };
@@ -111,47 +176,111 @@ public partial class MainWindow : Window
         try
         {
             var template = await TemplateStore.LoadAsync(dialog.FileName);
-            foreach (var field in Fields)
-            {
-                if (template.TryGetValue(field.Definition.Name, out var state))
-                {
-                    field.Value = state.Value;
-                    if (field.Definition.HasDate && state.DateValue is not null)
-                    {
-                        field.DateValue = state.DateValue;
-                    }
-                    field.Apply = state.Apply;
-                }
-            }
-
-            ShowInformation("Шаблон загружен.");
+            ApplyTemplateFields(template, clearMissing: false);
+            await SaveNamedTemplateAsAsync(Path.GetFileNameWithoutExtension(dialog.FileName));
         }
         catch (Exception exception)
         {
-            ShowError($"Не удалось загрузить шаблон:\n{exception.Message}");
+            ShowError($"Не удалось импортировать шаблон:\n{exception.Message}");
         }
     }
 
-    private void ClearAll_Click(object sender, RoutedEventArgs e)
+    private async void ExportTemplate_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var field in Fields)
+        if (TemplateComboBox.SelectedItem is not string name ||
+            !_templateCatalog.Templates.TryGetValue(name, out var template))
         {
-            field.Value = string.Empty;
-            if (field.Definition.HasDate)
-            {
-                field.DateValue = string.Empty;
-            }
-            field.Apply = false;
+            ShowWarning("Сначала выберите шаблон.");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Экспортировать шаблон",
+            FileName = name,
+            Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*",
+            DefaultExt = ".json",
+            AddExtension = true,
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            await TemplateStore.SaveAsync(dialog.FileName, template);
+            ShowInformation("Шаблон экспортирован.");
+        }
+        catch (Exception exception)
+        {
+            ShowError($"Не удалось экспортировать шаблон:\n{exception.Message}");
         }
     }
 
-    private void ApplyAll_Click(object sender, RoutedEventArgs e)
+    private async void RenameTemplate_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var field in Fields.Where(field => field.Definition.Name is not ("Изм." or "Номер ИИ")))
+        if (TemplateComboBox.SelectedItem is not string currentName ||
+            !_templateCatalog.Templates.TryGetValue(currentName, out var template))
         {
-            field.Apply = true;
+            return;
+        }
+
+        var dialog = new TemplateNameDialog("Переименовать шаблон", currentName) { Owner = this };
+        if (dialog.ShowDialog() != true || string.Equals(dialog.TemplateName, currentName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var newName = dialog.TemplateName;
+        if (_templateCatalog.Templates.ContainsKey(newName))
+        {
+            ShowWarning($"Шаблон «{newName}» уже существует.");
+            return;
+        }
+
+        _templateCatalog.Templates.Remove(currentName);
+        _templateCatalog.Templates[newName] = template;
+        await SaveTemplateCatalogAsync(newName);
+    }
+
+    private async void DeleteTemplate_Click(object sender, RoutedEventArgs e)
+    {
+        if (TemplateComboBox.SelectedItem is not string name ||
+            MessageBox.Show(
+                this,
+                $"Удалить шаблон «{name}»?",
+                "Шаблоны",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _templateCatalog.Templates.Remove(name);
+        var nextName = GetOrderedTemplateNames().FirstOrDefault();
+        await SaveTemplateCatalogAsync(nextName);
+        if (nextName is not null)
+        {
+            ApplyTemplateFields(_templateCatalog.Templates[nextName], clearMissing: true);
         }
     }
+
+    private void TemplateComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressTemplateSelection || TemplateComboBox.SelectedItem is not string name ||
+            !_templateCatalog.Templates.TryGetValue(name, out var template))
+        {
+            return;
+        }
+
+        _settings.SelectedTemplateName = name;
+        ApplyTemplateFields(template, clearMissing: true);
+        UpdateReadyState();
+    }
+
+    private void FieldApplyChanged(object sender, RoutedEventArgs e) => UpdateReadyState();
 
     private async void StartProcessing_Click(object sender, RoutedEventArgs e)
     {
@@ -186,20 +315,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        IReadOnlyList<string> files;
-        try
+        var snapshot = CaptureSearchSnapshot();
+        if (_scannedSnapshot != snapshot)
         {
-            files = DocumentFileFinder.Find(
-                folder,
-                SearchSubdirectoriesCheckBox.IsChecked == true,
-                processDrawings,
-                processSpecifications);
+            await RefreshDocumentScanAsync(immediate: true);
         }
-        catch (Exception exception)
+
+        if (_scanError is not null)
         {
-            ShowError($"Не удалось просмотреть папку:\n{exception.Message}");
+            ShowError($"Не удалось просмотреть папку:\n{_scanError}");
             return;
         }
+
+        var files = _scannedFiles;
 
         if (files.Count == 0)
         {
@@ -280,11 +408,19 @@ public partial class MainWindow : Window
                 ? MessageBoxImage.Information
                 : MessageBoxImage.Warning;
 
+            SetStatus(
+                summary.StampFailures == 0 && summary.PdfFailures == 0 ? "✓" : "!",
+                $"Обработка завершена · {summary.StampsUpdated} из {summary.Total}",
+                summary.StampFailures == 0 && summary.PdfFailures == 0
+                    ? (Brush)FindResource("ReadyBrush")
+                    : (Brush)FindResource("WarningBrush"));
+
             MessageBox.Show(this, summaryText, "Готово", MessageBoxButton.OK, icon);
         }
         catch (Exception exception)
         {
             AppendResult($"Критическая ошибка: {exception.Message}");
+            SetStatus("!", "Обработка завершилась с ошибкой", (Brush)FindResource("WarningBrush"));
             ShowError($"Произошла ошибка при обработке:\n{exception.Message}");
         }
         finally
@@ -309,6 +445,8 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        _scanCancellation?.Cancel();
+
         if (_allowClose)
         {
             return;
@@ -345,26 +483,17 @@ public partial class MainWindow : Window
 
     private void ApplySettingsToControls()
     {
-        FolderTextBox.Text = string.IsNullOrWhiteSpace(_settings.LastFolder)
-            ? Environment.CurrentDirectory
-            : _settings.LastFolder;
+        FolderTextBox.Text = _settings.LastFolder;
         SearchSubdirectoriesCheckBox.IsChecked = _settings.SearchSubdirs;
         ProcessDrawingsCheckBox.IsChecked = _settings.ProcessDrawings;
         ProcessSpecificationsCheckBox.IsChecked = _settings.ProcessSpecifications;
+        ExportPdfCheckBox.IsChecked = false;
 
         foreach (var field in Fields)
         {
-            if (_settings.LastValues.TryGetValue(field.Definition.Name, out var state))
-            {
-                field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, state.Value);
-                if (field.Definition.HasDate && state.DateValue is not null)
-                {
-                    field.DateValue = StampDateValue.TryNormalize(state.DateValue, out var normalizedDate)
-                        ? normalizedDate
-                        : state.DateValue;
-                }
-                field.Apply = state.Apply;
-            }
+            field.Apply = false;
+            field.Value = string.Empty;
+            field.DateValue = string.Empty;
         }
     }
 
@@ -380,6 +509,7 @@ public partial class MainWindow : Window
         _settings.SearchSubdirs = SearchSubdirectoriesCheckBox.IsChecked == true;
         _settings.ProcessDrawings = ProcessDrawingsCheckBox.IsChecked == true;
         _settings.ProcessSpecifications = ProcessSpecificationsCheckBox.IsChecked == true;
+        _settings.SelectedTemplateName = TemplateComboBox.SelectedItem as string ?? string.Empty;
         return _settingsStore.SaveAsync(_settings);
     }
 
@@ -397,29 +527,8 @@ public partial class MainWindow : Window
         },
         StringComparer.Ordinal);
 
-    private Dictionary<string, string> CaptureSelectedValues()
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var field in Fields.Where(field => field.Apply))
-        {
-            field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, field.Value);
-            values[field.Definition.Name] = field.Value;
-
-            if (field.Definition.HasDate)
-            {
-                if (!StampDateValue.TryNormalize(field.DateValue, out var normalizedDate))
-                {
-                    throw new FormatException(
-                        $"Некорректная дата в строке «{field.Definition.Name}». Используйте формат ДД.ММ.ГГГГ.");
-                }
-
-                field.DateValue = normalizedDate;
-                values[field.Definition.DateValueKey] = normalizedDate;
-            }
-        }
-
-        return values;
-    }
+    private Dictionary<string, string> CaptureSelectedValues() =>
+        StampFieldValueCollector.CaptureSelected(Fields);
 
     private void FieldDatePicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -439,6 +548,196 @@ public partial class MainWindow : Window
             StampDateValue.TryNormalize(field.DateValue, out var normalizedDate))
         {
             field.DateValue = normalizedDate;
+        }
+    }
+
+    private async void SearchCriteriaChanged(object sender, RoutedEventArgs e)
+    {
+        if (_settingsLoaded)
+        {
+            await RefreshDocumentScanAsync();
+        }
+    }
+
+    private async Task RefreshDocumentScanAsync(bool immediate = false)
+    {
+        _scanCancellation?.Cancel();
+        _scanCancellation?.Dispose();
+        _scanCancellation = new();
+        var cancellationToken = _scanCancellation.Token;
+        var snapshot = CaptureSearchSnapshot();
+
+        _isScanning = false;
+        _scanError = null;
+        _scannedFiles = [];
+        _scannedSnapshot = null;
+        DocumentCountTextBlock.Text = "Найдено документов: 0";
+
+        if (!Directory.Exists(snapshot.Folder) || (!snapshot.ProcessDrawings && !snapshot.ProcessSpecifications))
+        {
+            UpdateReadyState();
+            return;
+        }
+
+        try
+        {
+            if (!immediate)
+            {
+                await Task.Delay(300, cancellationToken);
+            }
+
+            _isScanning = true;
+            SetStatus("…", "Поиск документов...", (Brush)FindResource("MutedBrush"));
+            StartButton.IsEnabled = false;
+
+            var files = await Task.Run(
+                () => DocumentFileFinder.Find(
+                    snapshot.Folder,
+                    snapshot.IncludeSubdirectories,
+                    snapshot.ProcessDrawings,
+                    snapshot.ProcessSpecifications),
+                cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            _scannedFiles = files;
+            _scannedSnapshot = snapshot;
+            DocumentCountTextBlock.Text = $"Найдено документов: {files.Count}";
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            _scanError = exception.Message;
+            DocumentCountTextBlock.Text = "Документы недоступны";
+        }
+        finally
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _isScanning = false;
+                UpdateReadyState();
+            }
+        }
+    }
+
+    private SearchSnapshot CaptureSearchSnapshot() => new(
+        FolderTextBox.Text.Trim(),
+        SearchSubdirectoriesCheckBox.IsChecked == true,
+        ProcessDrawingsCheckBox.IsChecked == true,
+        ProcessSpecificationsCheckBox.IsChecked == true);
+
+    private void UpdateReadyState()
+    {
+        FieldSelectionHeaderCheckBox.IsChecked = StampFieldSelection.GetHeaderState(Fields);
+
+        if (!_settingsLoaded || _isProcessing || _isScanning)
+        {
+            return;
+        }
+
+        var snapshot = CaptureSearchSnapshot();
+        var hasSelectedFields = Fields.Any(field => field.Apply);
+        StartButton.IsEnabled = Directory.Exists(snapshot.Folder) &&
+            (snapshot.ProcessDrawings || snapshot.ProcessSpecifications) &&
+            _scanError is null &&
+            _scannedFiles.Count > 0 &&
+            hasSelectedFields;
+
+        if (!Directory.Exists(snapshot.Folder))
+        {
+            SetStatus("!", "Укажите существующую папку", (Brush)FindResource("WarningBrush"));
+        }
+        else if (!snapshot.ProcessDrawings && !snapshot.ProcessSpecifications)
+        {
+            SetStatus("!", "Выберите типы документов", (Brush)FindResource("WarningBrush"));
+        }
+        else if (_scanError is not null)
+        {
+            SetStatus("!", "Не удалось просмотреть выбранную папку", (Brush)FindResource("WarningBrush"));
+        }
+        else if (_scannedFiles.Count == 0)
+        {
+            SetStatus("", "Документы выбранных типов не найдены", (Brush)FindResource("MutedBrush"));
+        }
+        else if (!hasSelectedFields)
+        {
+            SetStatus("", $"Выберите поля · {RussianText.Documents(_scannedFiles.Count)}", (Brush)FindResource("MutedBrush"));
+        }
+        else
+        {
+            SetStatus("✓", $"Готово к обработке · {RussianText.Documents(_scannedFiles.Count)}", (Brush)FindResource("ReadyBrush"));
+        }
+    }
+
+    private void SetStatus(string icon, string text, Brush brush)
+    {
+        StatusIconTextBlock.Text = icon;
+        StatusIconTextBlock.Foreground = brush;
+        StatusIconBorder.BorderBrush = brush;
+        StatusTextBlock.Text = text;
+    }
+
+    private void PopulateTemplateNames(string? selectedName)
+    {
+        var orderedNames = GetOrderedTemplateNames().ToList();
+        var resolvedName = !string.IsNullOrEmpty(selectedName) && _templateCatalog.Templates.ContainsKey(selectedName)
+            ? selectedName
+            : null;
+
+        _suppressTemplateSelection = true;
+        TemplateNames.Clear();
+        foreach (var name in orderedNames)
+        {
+            TemplateNames.Add(name);
+        }
+        TemplateComboBox.SelectedItem = resolvedName;
+        TemplateEmptyTextBlock.Visibility = orderedNames.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        _settings.SelectedTemplateName = resolvedName ?? string.Empty;
+        _suppressTemplateSelection = false;
+    }
+
+    private IEnumerable<string> GetOrderedTemplateNames() => _templateCatalog.Templates.Keys
+        .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+
+    private async Task SaveTemplateCatalogAsync(string? selectedName)
+    {
+        try
+        {
+            await _namedTemplateStore.SaveAsync(_templateCatalog);
+            PopulateTemplateNames(selectedName);
+            _settings.SelectedTemplateName = selectedName ?? string.Empty;
+        }
+        catch (Exception exception)
+        {
+            ShowError($"Не удалось сохранить именованные шаблоны:\n{exception.Message}");
+        }
+    }
+
+    private void ApplyTemplateFields(
+        IReadOnlyDictionary<string, TemplateFieldState> template,
+        bool clearMissing)
+    {
+        foreach (var field in Fields)
+        {
+            if (!template.TryGetValue(field.Definition.Name, out var state))
+            {
+                if (clearMissing)
+                {
+                    field.Apply = false;
+                    field.Value = string.Empty;
+                    field.DateValue = string.Empty;
+                }
+                continue;
+            }
+
+            field.Apply = false;
+            field.Value = state.Value;
+            field.DateValue = field.Definition.HasDate ? state.DateValue ?? string.Empty : string.Empty;
+            field.Apply = state.Apply;
         }
     }
 
@@ -462,7 +761,7 @@ public partial class MainWindow : Window
     {
         ProcessingProgressBar.IsIndeterminate = false;
         ProcessingProgressBar.Value = progress.Total == 0 ? 0 : progress.Current * 100d / progress.Total;
-        StatusTextBlock.Text = $"Обработано: {progress.Current} из {progress.Total}";
+        SetStatus("•", $"Обработано: {progress.Current} из {progress.Total}", (Brush)FindResource("PrimaryBrush"));
         var result = progress.Result;
         var status = result.Outcome switch
         {
@@ -487,27 +786,41 @@ public partial class MainWindow : Window
     {
         _isProcessing = isProcessing;
         InputArea.IsEnabled = !isProcessing;
-        StartButton.IsEnabled = !isProcessing;
-        ExitButton.IsEnabled = !isProcessing;
+        StartButton.IsEnabled = false;
         if (!isProcessing)
         {
             ProcessingProgressBar.IsIndeterminate = false;
             ProcessingProgressBar.Value = 0;
-            StatusTextBlock.Text = "Готов к работе";
+            ProcessingProgressBar.Visibility = Visibility.Collapsed;
+            var snapshot = CaptureSearchSnapshot();
+            StartButton.IsEnabled = Directory.Exists(snapshot.Folder) &&
+                (snapshot.ProcessDrawings || snapshot.ProcessSpecifications) &&
+                _scanError is null &&
+                _scannedFiles.Count > 0 &&
+                Fields.Any(field => field.Apply);
         }
     }
 
     private void ShowKompasConnectionStatus()
     {
+        ProcessingProgressBar.Visibility = Visibility.Visible;
         ProcessingProgressBar.Value = 0;
         ProcessingProgressBar.IsIndeterminate = true;
-        StatusTextBlock.Text = KompasConnectionMessage;
+        SetStatus("•", KompasConnectionMessage, (Brush)FindResource("PrimaryBrush"));
         AppendResult(KompasConnectionMessage);
+    }
+
+    private void ResultTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        ResultPlaceholderTextBlock.Visibility = string.IsNullOrEmpty(ResultTextBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void AppendResult(string message)
     {
-        ResultTextBox.AppendText(message + Environment.NewLine);
+        ResultTextBox.Text = ProcessingLogText.Append(ResultTextBox.Text, message);
+        ResultTextBox.CaretIndex = ResultTextBox.Text.Length;
         ResultTextBox.ScrollToEnd();
     }
 
@@ -519,4 +832,10 @@ public partial class MainWindow : Window
 
     private void ShowError(string message) =>
         MessageBox.Show(this, message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+
+    private sealed record SearchSnapshot(
+        string Folder,
+        bool IncludeSubdirectories,
+        bool ProcessDrawings,
+        bool ProcessSpecifications);
 }

@@ -10,6 +10,15 @@ public sealed record StampFieldDefinition(
     public bool HasDate => DateCellNumber.HasValue;
 
     public string DateValueKey => $"{Name} (дата)";
+
+    public string DisplayName => Name switch
+    {
+        "Т.контр." => "Технический контроль",
+        "Н.контр." => "Нормоконтроль",
+        "Изм." => "Изменение",
+        "Номер ИИ" => "Номер извещения",
+        _ => Name,
+    };
 }
 
 public static class StampFieldCatalog
@@ -23,7 +32,7 @@ public static class StampFieldCatalog
         new("Утвердил", 115, 20, true, 135),
         new("Литера", 40, 2),
         new("Организация", 9, 20),
-        new("Изм.", 140, 2, false, 150),
+        new("Изм.", 140, 2, false, 180),
         new("Номер ИИ", 160, 15, true),
     ];
 

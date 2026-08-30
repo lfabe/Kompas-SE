@@ -3,16 +3,71 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
+        <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FBFBFC" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#D6DAE1" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#8A929D" />
+        <SolidColorBrush x:Key="PrimaryBrush" Color="#0D6EFD" />
+        <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#075FDB" />
+        <SolidColorBrush x:Key="ReadyBrush" Color="#1DAA31" />
+        <SolidColorBrush x:Key="WarningBrush" Color="#C47A00" />
+
         <Style TargetType="Button">
-            <Setter Property="Padding" Value="14,6" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
+
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinWidth" Value="176" />
+            <Setter Property="MinHeight" Value="42" />
+            <Setter Property="Padding" Value="22,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource PrimaryHoverBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource PrimaryHoverBrush}" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="#E8EDF5" />
+                    <Setter Property="Background" Value="#9DBBE7" />
+                    <Setter Property="BorderBrush" Value="#9DBBE7" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <Style TargetType="TextBox">
-            <Setter Property="Padding" Value="5,3" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        </Style>
+
+        <Style TargetType="ComboBox">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="6,3" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+
+        <Style TargetType="DatePicker">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
         <Style TargetType="CheckBox">
             <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style TargetType="GroupBox">
+            <Setter Property="BorderBrush" Value="#DADDE2" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
     </Application.Resources>
 </Application>

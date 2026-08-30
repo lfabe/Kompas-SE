@@ -46,6 +46,19 @@ public sealed class SettingsStore
                 settings.MaxFilesLimit = 2000;
             }
 
+            if (settings.DateInputVersion < AppSettings.CurrentDateInputVersion)
+            {
+                foreach (var field in settings.LastValues.Values)
+                {
+                    if (field.DateValue is not null)
+                    {
+                        field.DateValue = string.Empty;
+                    }
+                }
+
+                settings.DateInputVersion = AppSettings.CurrentDateInputVersion;
+            }
+
             return new(settings, null);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
@@ -60,6 +73,7 @@ public sealed class SettingsStore
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        settings.DateInputVersion = AppSettings.CurrentDateInputVersion;
 
         var directory = Path.GetDirectoryName(SettingsPath);
         if (!string.IsNullOrEmpty(directory))

@@ -47,7 +47,7 @@ public sealed class KompasComGatewayTests
 
         Assert.True(result.Success);
         Assert.Equal("29.08.2026", document.Stamp.Values[130]);
-        Assert.Equal("01.09.2026", document.Stamp.Values[150]);
+        Assert.Equal("01.09.2026", document.Stamp.Values[180]);
         Assert.True(document.Saved);
     }
 
