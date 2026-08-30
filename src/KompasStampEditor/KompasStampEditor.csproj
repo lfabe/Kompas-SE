@@ -11,11 +11,11 @@
     <Product>KompasStampEditor</Product>
     <Description>Массовое изменение штампов документов КОМПАС-3D</Description>
     <Authors>KompasStampEditor contributors</Authors>
-    <ApplicationIcon>Assets\kompas_icon.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\kompas_icon_modern_v2.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\kompas_icon.ico" />
+    <Resource Include="Assets\kompas_icon_modern_v2.ico" />
     <InternalsVisibleTo Include="KompasStampEditor.Tests" />
   </ItemGroup>
 </Project>
