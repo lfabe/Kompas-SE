@@ -12,7 +12,7 @@ public static class StampFieldValueCollector
             field.Value = StampValueSanitizer.Sanitize(field.Definition.Name, field.Value);
             values[field.Definition.Name] = field.Value;
 
-            if (!field.Definition.HasDate || string.IsNullOrWhiteSpace(field.DateValue))
+            if (!field.Definition.HasDate)
             {
                 continue;
             }

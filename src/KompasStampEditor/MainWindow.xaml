@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="КОМПАС-3D: Массовое изменение штампов"
         Width="950"
-        Height="710"
+        Height="725"
         MinWidth="860"
-        MinHeight="710"
+        MinHeight="725"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackgroundBrush}"
         FontFamily="Segoe UI"
@@ -124,7 +124,7 @@
                             <ItemsControl ItemsSource="{Binding Fields}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Height="32" BorderBrush="#E4E6EA" BorderThickness="0,0,0,1">
+                                        <Border Height="33" BorderBrush="#E4E6EA" BorderThickness="0,0,0,1">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="100" />
@@ -153,9 +153,11 @@
                                                              Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
                                                 </Border>
                                                 <Border Grid.Column="3">
-                                                    <Grid Margin="8,1">
+                                                    <Grid Margin="8,3">
                                                         <DatePicker MinHeight="0"
-                                                                    Height="30"
+                                                                    Height="26"
+                                                                    BorderBrush="{StaticResource BorderBrush}"
+                                                                    BorderThickness="1"
                                                                     Language="ru-RU"
                                                                     LostKeyboardFocus="FieldDatePicker_LostKeyboardFocus"
                                                                     SelectedDateChanged="FieldDatePicker_SelectedDateChanged"
@@ -193,7 +195,8 @@
                                                                 </Style>
                                                             </DatePicker.Resources>
                                                             <DatePicker.Style>
-                                                                <Style TargetType="DatePicker">
+                                                                <Style TargetType="DatePicker"
+                                                                       BasedOn="{StaticResource {x:Type DatePicker}}">
                                                                     <Setter Property="VerticalContentAlignment" Value="Center" />
                                                                     <Setter Property="Visibility" Value="Visible" />
                                                                     <Style.Triggers>

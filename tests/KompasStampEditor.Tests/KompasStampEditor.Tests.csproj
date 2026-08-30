@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,5 +23,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\KompasStampEditor\KompasStampEditor.csproj" />
   </ItemGroup>
-</Project>
 
+  <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

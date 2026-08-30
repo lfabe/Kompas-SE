@@ -7,7 +7,7 @@ namespace KompasStampEditor.Tests;
 public sealed class StampFieldValueCollectorTests
 {
     [Fact]
-    public void CaptureSelected_OmitsBlankOptionalDate()
+    public void CaptureSelected_IncludesBlankDateToClearExistingValue()
     {
         var field = new StampFieldInput(StampFieldCatalog.Get("Разработал"))
         {
@@ -19,6 +19,6 @@ public sealed class StampFieldValueCollectorTests
         var values = StampFieldValueCollector.CaptureSelected([field]);
 
         Assert.Equal("Иванов", values["Разработал"]);
-        Assert.False(values.ContainsKey(field.Definition.DateValueKey));
+        Assert.Equal(string.Empty, values[field.Definition.DateValueKey]);
     }
 }
