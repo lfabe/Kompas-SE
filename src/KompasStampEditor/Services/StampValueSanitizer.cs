@@ -30,6 +30,7 @@ public static partial class StampValueSanitizer
             "Литера" => Truncate(Filter(text.ToUpperInvariant(), IsLiteraCharacter), 2),
             "Организация" => NormalizeFiltered(text, IsOrganizationCharacter, DefaultMaxLength),
             "Изм." => Truncate(Filter(text, char.IsDigit), 2),
+            "Лист" => Truncate(Filter(text, IsSheetCharacter), 5),
             "Номер ИИ" => NormalizeFiltered(text, IsOrganizationCharacter, NoticeNumberMaxLength),
             _ when PersonFields.Contains(fieldName) => NormalizeFiltered(text, IsPersonCharacter, DefaultMaxLength),
             _ => Truncate(CollapseWhitespace(Filter(text, character => !ForbiddenDefaultSymbols.Contains(character))), DefaultMaxLength),
@@ -47,6 +48,9 @@ public static partial class StampValueSanitizer
 
     private static bool IsOrganizationCharacter(char character) =>
         char.IsLetterOrDigit(character) || char.IsWhiteSpace(character) || OrganizationSymbols.Contains(character);
+
+    private static bool IsSheetCharacter(char character) =>
+        char.IsLetterOrDigit(character) || character is '-' or '.';
 
     private static bool IsPersonCharacter(char character) =>
         char.IsLetter(character) || PersonSymbols.Contains(character);

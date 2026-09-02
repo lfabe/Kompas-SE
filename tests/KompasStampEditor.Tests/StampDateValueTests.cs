@@ -6,16 +6,18 @@ namespace KompasStampEditor.Tests;
 public sealed class StampDateValueTests
 {
     [Fact]
-    public void Format_UsesDayMonthAndFourDigitYear()
+    public void Format_UsesDayMonthAndTwoDigitYear()
     {
         var value = new DateOnly(2026, 8, 9);
 
-        Assert.Equal("09.08.2026", StampDateValue.Format(value));
+        Assert.Equal("09.08.26", StampDateValue.Format(value));
     }
 
     [Theory]
-    [InlineData("29.08.2026", "29.08.2026")]
-    [InlineData(" 1.2.2026 ", "01.02.2026")]
+    [InlineData("29.08.2026", "29.08.26")]
+    [InlineData(" 1.2.2026 ", "01.02.26")]
+    [InlineData("29.08.26", "29.08.26")]
+    [InlineData(" 1.2.26 ", "01.02.26")]
     [InlineData("", "")]
     public void TryNormalize_AcceptsSupportedDates(string input, string expected)
     {
@@ -26,7 +28,6 @@ public sealed class StampDateValueTests
     [Theory]
     [InlineData("31.02.26")]
     [InlineData("29.02.25")]
-    [InlineData("29.08.26")]
     [InlineData("31.02.2026")]
     [InlineData("29.02.2025")]
     [InlineData("2026-08-29")]

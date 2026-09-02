@@ -1,7 +1,9 @@
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using KompasStampEditor.Models;
 using Xunit;
 
 namespace KompasStampEditor.Tests;
@@ -9,7 +11,7 @@ namespace KompasStampEditor.Tests;
 public sealed class MainWindowStyleTests
 {
     [Fact]
-    public void DatePicker_UsesSameBackgroundAsTextBox()
+    public void Window_SupportsLayoutTemplatesAndDocumentRefresh()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -19,6 +21,11 @@ public sealed class MainWindowStyleTests
                 var app = new App();
                 app.InitializeComponent();
                 var window = new MainWindow();
+                typeof(MainWindow).GetField("_canSaveSettings", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(window, false);
+                Assert.Equal(770, window.Height);
+                Assert.Equal(770, window.MinHeight);
+
                 var fieldsControl = FindLogicalChild<ItemsControl>(window);
                 Assert.NotNull(fieldsControl);
 
@@ -36,6 +43,9 @@ public sealed class MainWindowStyleTests
                 var datePickerBackground = Assert.IsType<SolidColorBrush>(datePicker.Background);
                 Assert.Equal(textBoxBackground.Color, datePickerBackground.Color);
 
+                VerifyTemplateCanBeReselectedAfterClear(window);
+                MainWindowDocumentRefreshChecks.Run(window);
+
                 app.Shutdown();
             }
             catch (Exception exception)
@@ -50,6 +60,50 @@ public sealed class MainWindowStyleTests
         if (failure is not null)
         {
             ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private static void VerifyTemplateCanBeReselectedAfterClear(MainWindow window)
+    {
+        // Reuse the unshown window: WPF allows only one Application per test process.
+        var catalog = Assert.IsType<NamedTemplateCatalog>(typeof(MainWindow)
+            .GetField("_templateCatalog", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(window));
+        const string templateName = "Проект А";
+        catalog.Templates[templateName] = new()
+        {
+            ["Разработал"] = new() { Value = "Иванов", DateValue = "02.09.26", Apply = true },
+            ["Литера"] = new() { Value = "А", Apply = false },
+        };
+        window.TemplateNames.Add(templateName);
+
+        var clearItem = window.TemplateMenuButton.ContextMenu.Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, "Очистить форму"));
+        var developer = window.Fields.Single(field => field.Definition.Name == "Разработал");
+        var letter = window.Fields.Single(field => field.Definition.Name == "Литера");
+
+        window.TemplateComboBox.SelectedItem = templateName;
+        Assert.Equal("Иванов", developer.Value);
+        Assert.Equal("02.09.26", developer.DateValue);
+        Assert.True(developer.Apply);
+
+        for (var cycle = 0; cycle < 2; cycle++)
+        {
+            clearItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.All(window.Fields, field =>
+            {
+                Assert.Empty(field.Value);
+                Assert.Empty(field.DateValue);
+                Assert.False(field.Apply);
+            });
+
+            window.TemplateComboBox.SelectedItem = templateName;
+
+            Assert.Equal("Иванов", developer.Value);
+            Assert.Equal("02.09.26", developer.DateValue);
+            Assert.True(developer.Apply);
+            Assert.Equal("А", letter.Value);
+            Assert.False(letter.Apply);
         }
     }
 

@@ -5,7 +5,9 @@ public sealed record StampFieldDefinition(
     int CellNumber,
     int MaxLength,
     bool LeftAlignInSpecifications = false,
-    int? DateCellNumber = null)
+    int? DateCellNumber = null,
+    bool RepeatOnAllSheets = false,
+    bool AlwaysLeftAlign = false)
 {
     public bool HasDate => DateCellNumber.HasValue;
 
@@ -13,10 +15,8 @@ public sealed record StampFieldDefinition(
 
     public string DisplayName => Name switch
     {
-        "Т.контр." => "Технический контроль",
-        "Н.контр." => "Нормоконтроль",
         "Изм." => "Изменение",
-        "Номер ИИ" => "Номер извещения",
+        "Номер ИИ" => "Номер документа",
         _ => Name,
     };
 }
@@ -32,8 +32,9 @@ public static class StampFieldCatalog
         new("Утвердил", 115, 20, true, 135),
         new("Литера", 40, 2),
         new("Организация", 9, 20),
-        new("Изм.", 140, 2, false, 180),
-        new("Номер ИИ", 160, 15, true),
+        new("Изм.", 140, 2, DateCellNumber: 180, RepeatOnAllSheets: true),
+        new("Лист", 150, 5, RepeatOnAllSheets: true, AlwaysLeftAlign: true),
+        new("Номер ИИ", 160, 15, true, RepeatOnAllSheets: true),
     ];
 
     public static StampFieldDefinition Get(string name) =>

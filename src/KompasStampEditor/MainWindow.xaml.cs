@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private bool _isScanning;
     private bool _suppressTemplateSelection;
     private bool _isProcessing;
+    private bool _isChoosingFolder;
     private bool _allowClose;
     private string? _scanError;
 
@@ -76,7 +77,33 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BrowseFolder_Click(object sender, RoutedEventArgs e)
+    private bool CanRefreshDocuments => _settingsLoaded && !_isProcessing && !_isScanning &&
+        !_isChoosingFolder && !_allowClose && !string.IsNullOrWhiteSpace(FolderTextBox.Text);
+
+    private async void Window_Activated(object? sender, EventArgs e)
+    {
+        if (CanRefreshDocuments)
+        {
+            await RefreshDocumentScanAsync(immediate: true);
+        }
+    }
+
+    private void RefreshDocuments_CanExecute(object sender, CanExecuteRoutedEventArgs e)
+    {
+        e.CanExecute = CanRefreshDocuments;
+        e.Handled = true;
+    }
+
+    private async void RefreshDocuments_Executed(object sender, ExecutedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (CanRefreshDocuments)
+        {
+            await RefreshDocumentScanAsync(immediate: true);
+        }
+    }
+
+    private async void BrowseFolder_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog
         {
@@ -84,10 +111,30 @@ public partial class MainWindow : Window
             FolderName = Directory.Exists(FolderTextBox.Text) ? FolderTextBox.Text : string.Empty,
         };
 
-        if (dialog.ShowDialog(this) == true)
+        _isChoosingFolder = true;
+        try
         {
-            FolderTextBox.Text = dialog.FolderName;
+            if (dialog.ShowDialog(this) == true)
+            {
+                await SelectDocumentFolderAsync(dialog.FolderName);
+            }
         }
+        finally
+        {
+            _isChoosingFolder = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private Task SelectDocumentFolderAsync(string folder)
+    {
+        if (string.Equals(FolderTextBox.Text, folder, StringComparison.Ordinal))
+        {
+            return RefreshDocumentScanAsync(immediate: true);
+        }
+
+        FolderTextBox.Text = folder;
+        return Task.CompletedTask;
     }
 
     private void FieldTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -113,6 +160,8 @@ public partial class MainWindow : Window
             field.DateValue = string.Empty;
         }
 
+        TemplateComboBox.SelectedItem = null;
+        _settings.SelectedTemplateName = string.Empty;
         UpdateReadyState();
     }
 
@@ -284,6 +333,11 @@ public partial class MainWindow : Window
 
     private async void StartProcessing_Click(object sender, RoutedEventArgs e)
     {
+        if (!_settingsLoaded || _isScanning || _isProcessing)
+        {
+            return;
+        }
+
         var folder = FolderTextBox.Text.Trim();
         if (!Directory.Exists(folder))
         {
@@ -321,6 +375,11 @@ public partial class MainWindow : Window
             await RefreshDocumentScanAsync(immediate: true);
         }
 
+        if (_isScanning || snapshot != CaptureSearchSnapshot())
+        {
+            return;
+        }
+
         if (_scanError is not null)
         {
             ShowError($"Не удалось просмотреть папку:\n{_scanError}");
@@ -335,54 +394,55 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (files.Count > _settings.MaxFilesLimit &&
-            MessageBox.Show(
-                this,
-                $"Будет обработано {files.Count} файлов, что превышает лимит {_settings.MaxFilesLimit}. Продолжить?",
-                "Подтверждение",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes)
-        {
-            return;
-        }
-
-        IReadOnlyList<DocumentProcessingItem> items;
-        string? pdfFolder = null;
-        if (ExportPdfCheckBox.IsChecked == true)
-        {
-            var pdfDialog = new OpenFolderDialog
-            {
-                Title = "Выбор папки для сохранения PDF",
-            };
-
-            if (pdfDialog.ShowDialog(this) != true)
-            {
-                return;
-            }
-
-            pdfFolder = pdfDialog.FolderName;
-            try
-            {
-                items = PdfExportPathPlanner.Plan(folder, pdfFolder, files);
-            }
-            catch (Exception exception)
-            {
-                ShowError($"Не удалось подготовить пути PDF:\n{exception.Message}");
-                return;
-            }
-        }
-        else
-        {
-            items = files.Select(path => new DocumentProcessingItem(path, null)).ToArray();
-        }
-
-        await SaveSettingsAsync();
-        BeginBatchLog(folder, files, values.Keys, pdfFolder);
+        // Freeze the batch before opening dialogs, which can reactivate this window.
         SetProcessingState(true);
-        ShowKompasConnectionStatus();
-
         try
         {
+            if (files.Count > _settings.MaxFilesLimit &&
+                MessageBox.Show(
+                    this,
+                    $"Будет обработано {files.Count} файлов, что превышает лимит {_settings.MaxFilesLimit}. Продолжить?",
+                    "Подтверждение",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            IReadOnlyList<DocumentProcessingItem> items;
+            string? pdfFolder = null;
+            if (ExportPdfCheckBox.IsChecked == true)
+            {
+                var pdfDialog = new OpenFolderDialog
+                {
+                    Title = "Выбор папки для сохранения PDF",
+                };
+
+                if (pdfDialog.ShowDialog(this) != true)
+                {
+                    return;
+                }
+
+                pdfFolder = pdfDialog.FolderName;
+                try
+                {
+                    items = PdfExportPathPlanner.Plan(folder, pdfFolder, files);
+                }
+                catch (Exception exception)
+                {
+                    ShowError($"Не удалось подготовить пути PDF:\n{exception.Message}");
+                    return;
+                }
+            }
+            else
+            {
+                items = files.Select(path => new DocumentProcessingItem(path, null)).ToArray();
+            }
+
+            await SaveSettingsAsync();
+            BeginBatchLog(folder, files, values.Keys, pdfFolder);
+            ShowKompasConnectionStatus();
+
             var progress = new Progress<ProcessingProgress>(UpdateProgress);
             var results = await _processingService.ProcessAsync(items, values, progress);
             var summary = ProcessingSummary.From(results);
@@ -561,23 +621,33 @@ public partial class MainWindow : Window
 
     private async Task RefreshDocumentScanAsync(bool immediate = false)
     {
+        if (_isProcessing || _allowClose)
+        {
+            return;
+        }
+
         _scanCancellation?.Cancel();
         _scanCancellation?.Dispose();
         _scanCancellation = new();
         var cancellationToken = _scanCancellation.Token;
         var snapshot = CaptureSearchSnapshot();
 
-        _isScanning = false;
         _scanError = null;
-        _scannedFiles = [];
         _scannedSnapshot = null;
-        DocumentCountTextBlock.Text = "Найдено документов: 0";
 
         if (!Directory.Exists(snapshot.Folder) || (!snapshot.ProcessDrawings && !snapshot.ProcessSpecifications))
         {
+            _isScanning = false;
+            _scannedFiles = [];
+            DocumentCountTextBlock.Text = "Найдено документов: 0";
             UpdateReadyState();
             return;
         }
+
+        _isScanning = true;
+        DocumentCountTextBlock.Text = "Обновление списка…";
+        SetStatus("…", "Обновление списка…", (Brush)FindResource("MutedBrush"));
+        UpdateReadyState();
 
         try
         {
@@ -585,10 +655,6 @@ public partial class MainWindow : Window
             {
                 await Task.Delay(300, cancellationToken);
             }
-
-            _isScanning = true;
-            SetStatus("…", "Поиск документов...", (Brush)FindResource("MutedBrush"));
-            StartButton.IsEnabled = false;
 
             var files = await Task.Run(
                 () => DocumentFileFinder.Find(
@@ -609,6 +675,12 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _scannedFiles = [];
             _scanError = exception.Message;
             DocumentCountTextBlock.Text = "Документы недоступны";
         }
@@ -631,9 +703,11 @@ public partial class MainWindow : Window
     private void UpdateReadyState()
     {
         FieldSelectionHeaderCheckBox.IsChecked = StampFieldSelection.GetHeaderState(Fields);
+        CommandManager.InvalidateRequerySuggested();
 
         if (!_settingsLoaded || _isProcessing || _isScanning)
         {
+            StartButton.IsEnabled = false;
             return;
         }
 
@@ -642,6 +716,7 @@ public partial class MainWindow : Window
         StartButton.IsEnabled = Directory.Exists(snapshot.Folder) &&
             (snapshot.ProcessDrawings || snapshot.ProcessSpecifications) &&
             _scanError is null &&
+            _scannedSnapshot == snapshot &&
             _scannedFiles.Count > 0 &&
             hasSelectedFields;
 
@@ -785,6 +860,7 @@ public partial class MainWindow : Window
     private void SetProcessingState(bool isProcessing)
     {
         _isProcessing = isProcessing;
+        CommandManager.InvalidateRequerySuggested();
         InputArea.IsEnabled = !isProcessing;
         StartButton.IsEnabled = false;
         if (!isProcessing)
@@ -793,9 +869,10 @@ public partial class MainWindow : Window
             ProcessingProgressBar.Value = 0;
             ProcessingProgressBar.Visibility = Visibility.Collapsed;
             var snapshot = CaptureSearchSnapshot();
-            StartButton.IsEnabled = Directory.Exists(snapshot.Folder) &&
+            StartButton.IsEnabled = !_isScanning && Directory.Exists(snapshot.Folder) &&
                 (snapshot.ProcessDrawings || snapshot.ProcessSpecifications) &&
                 _scanError is null &&
+                _scannedSnapshot == snapshot &&
                 _scannedFiles.Count > 0 &&
                 Fields.Any(field => field.Apply);
         }

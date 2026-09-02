@@ -46,8 +46,43 @@ public sealed class KompasComGatewayTests
             });
 
         Assert.True(result.Success);
-        Assert.Equal("29.08.2026", document.Stamp.Values[130]);
-        Assert.Equal("01.09.2026", document.Stamp.Values[180]);
+        Assert.Equal("29.08.26", document.Stamp.Values[130]);
+        Assert.Equal("01.09.26", document.Stamp.Values[180]);
+        Assert.True(document.Saved);
+    }
+
+    [Fact]
+    public void UpdateStamp_WritesChangeFieldsToEveryLayoutSheet()
+    {
+        var document = new FakeKompasDocument(layoutSheetCount: 3) { DocumentType = 1 };
+        var api5 = new FakeKompasApi5(new FakeKompasApplication(document));
+        using var gateway = new KompasComGateway(new StubActiveObjectResolver(api5), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(
+            @"D:\drawing.cdw",
+            new Dictionary<string, string>
+            {
+                ["Разработал"] = "Иванов",
+                ["Изм."] = "2",
+                ["Лист"] = "А1-2Б",
+                [StampFieldCatalog.Get("Изм.").DateValueKey] = "01.09.2026",
+                ["Номер ИИ"] = "ИИ 123",
+            });
+
+        Assert.True(result.Success);
+        Assert.All(document.LayoutSheets.Items, sheet =>
+        {
+            Assert.Equal("2", sheet.Stamp.Values[140]);
+            Assert.Equal("А1-2Б", sheet.Stamp.Values[150]);
+            Assert.Equal(0, sheet.Stamp.Alignments[150]);
+            Assert.Equal("01.09.26", sheet.Stamp.Values[180]);
+            Assert.Equal("ИИ 123", sheet.Stamp.Values[160]);
+            Assert.True(sheet.Stamp.Updated);
+        });
+        Assert.Equal("Иванов", document.LayoutSheets.Items[0].Stamp.Values[110]);
+        Assert.All(
+            document.LayoutSheets.Items.Skip(1),
+            sheet => Assert.False(sheet.Stamp.Values.ContainsKey(110)));
         Assert.True(document.Saved);
     }
 
@@ -399,13 +434,24 @@ public sealed class FakeKompasDocuments(FakeKompasDocument document)
     public FakeKompasDocument Open(string path, bool visible, bool readOnly) => document;
 }
 
-public sealed class FakeKompasDocument(List<string>? callLog = null)
+public sealed class FakeKompasDocument
 {
+    private readonly List<string>? _callLog;
+
+    public FakeKompasDocument(List<string>? callLog = null, int layoutSheetCount = 1)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(layoutSheetCount, 1);
+        _callLog = callLog;
+        LayoutSheets = new(Stamp, layoutSheetCount);
+    }
+
     public bool ReadOnly { get; set; }
 
     public int DocumentType { get; set; }
 
     public FakeStamp Stamp { get; } = new();
+
+    public FakeLayoutSheets LayoutSheets { get; }
 
     public bool Saved { get; private set; }
 
@@ -416,14 +462,39 @@ public sealed class FakeKompasDocument(List<string>? callLog = null)
     public void Save()
     {
         Saved = true;
-        callLog?.Add("Save");
+        _callLog?.Add("Save");
     }
 
     public void Close(int mode)
     {
         CloseMode = mode;
-        callLog?.Add("Close");
+        _callLog?.Add("Close");
     }
+}
+
+public sealed class FakeLayoutSheets
+{
+    public FakeLayoutSheets(FakeStamp primaryStamp, int count)
+    {
+        var items = new List<FakeLayoutSheet> { new(primaryStamp) };
+        for (var index = 1; index < count; index++)
+        {
+            items.Add(new(new FakeStamp()));
+        }
+
+        Items = items;
+    }
+
+    public IReadOnlyList<FakeLayoutSheet> Items { get; }
+
+    public int Count => Items.Count;
+
+    public FakeLayoutSheet Item(int index) => Items[index];
+}
+
+public sealed class FakeLayoutSheet(FakeStamp stamp)
+{
+    public FakeStamp Stamp { get; } = stamp;
 }
 
 public sealed class FakeStamp

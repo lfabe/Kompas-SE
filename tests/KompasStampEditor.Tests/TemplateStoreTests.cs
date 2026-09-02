@@ -28,7 +28,7 @@ public sealed class TemplateStoreTests : IDisposable
         var loaded = await TemplateStore.LoadAsync(_templatePath);
 
         Assert.Equal("Иванов", loaded["Разработал"].Value);
-        Assert.Equal("29.08.2026", loaded["Разработал"].DateValue);
+        Assert.Equal("29.08.26", loaded["Разработал"].DateValue);
         Assert.Equal("А1", loaded["Литера"].Value);
         Assert.False(loaded["Литера"].Apply);
     }

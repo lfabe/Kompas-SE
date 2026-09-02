@@ -3,16 +3,25 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="КОМПАС-3D: Массовое изменение штампов"
         Width="950"
-        Height="725"
+        Height="770"
         MinWidth="860"
-        MinHeight="725"
+        MinHeight="770"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackgroundBrush}"
         FontFamily="Segoe UI"
         FontSize="13.5"
         Icon="Assets/kompas_icon_modern_v2.ico"
         Loaded="Window_Loaded"
+        Activated="Window_Activated"
         Closing="Window_Closing">
+    <Window.CommandBindings>
+        <CommandBinding Command="NavigationCommands.Refresh"
+                        CanExecute="RefreshDocuments_CanExecute"
+                        Executed="RefreshDocuments_Executed" />
+    </Window.CommandBindings>
+    <Window.InputBindings>
+        <KeyBinding Key="F5" Command="NavigationCommands.Refresh" />
+    </Window.InputBindings>
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -51,20 +60,35 @@
                              TextChanged="SearchCriteriaChanged" />
                     <Button Grid.Column="2" Content="Обзор..." Click="BrowseFolder_Click" />
 
-                    <CheckBox x:Name="SearchSubdirectoriesCheckBox"
-                              Grid.Row="1"
-                              Grid.Column="1"
-                              Margin="0,10,0,0"
-                              Content="Включать вложенные папки"
-                              Checked="SearchCriteriaChanged"
-                              Unchecked="SearchCriteriaChanged" />
+                    <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <CheckBox x:Name="SearchSubdirectoriesCheckBox"
+                                  Content="Включать вложенные папки"
+                                  Checked="SearchCriteriaChanged"
+                                  Unchecked="SearchCriteriaChanged" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="16,0,0,0">
+                            <TextBlock x:Name="DocumentCountTextBlock"
+                                       VerticalAlignment="Center"
+                                       Text="Найдено документов: 0" />
+                            <Button x:Name="RefreshDocumentsButton"
+                                    Margin="12,0,0,0"
+                                    Height="28"
+                                    MinHeight="0"
+                                    Padding="10,2"
+                                    Content="↻ Обновить"
+                                    ToolTip="Обновить список документов (F5)"
+                                    Command="NavigationCommands.Refresh" />
+                        </StackPanel>
+                    </Grid>
 
                     <Grid Grid.Row="2" Grid.ColumnSpan="3" Margin="0,13,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <CheckBox x:Name="ProcessDrawingsCheckBox"
@@ -81,11 +105,6 @@
                         <CheckBox x:Name="ExportPdfCheckBox"
                                   Grid.Column="2"
                                   Content="После обработки экспортировать в PDF" />
-                        <TextBlock x:Name="DocumentCountTextBlock"
-                                   Grid.Column="4"
-                                   Margin="24,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Text="Найдено документов: 0" />
                     </Grid>
                 </Grid>
             </GroupBox>

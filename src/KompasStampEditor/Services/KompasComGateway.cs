@@ -52,6 +52,7 @@ public sealed class KompasComGateway : IKompasGateway
         object? documents = null;
         object? document = null;
         object? stamp = null;
+        var additionalStamps = new List<object>();
 
         try
         {
@@ -83,6 +84,7 @@ public sealed class KompasComGateway : IKompasGateway
             }
 
             var failedFields = new List<string>();
+            var repeatedUpdates = new List<StampCellUpdate>();
             foreach (var (fieldName, rawValue) in stampValues)
             {
                 var field = StampFieldCatalog.All.FirstOrDefault(item =>
@@ -110,13 +112,63 @@ public sealed class KompasComGateway : IKompasGateway
                     value = StampValueSanitizer.Sanitize(field.Name, rawValue);
                 }
 
-                if (cellNumber is null || !TryWriteCell(
-                        stamp,
-                        cellNumber.Value,
-                        value,
-                        !isDate && documentKind == DocumentKind.Specification && field.LeftAlignInSpecifications))
+                var alignLeft = !isDate &&
+                    (field.AlwaysLeftAlign ||
+                     (documentKind == DocumentKind.Specification && field.LeftAlignInSpecifications));
+                if (cellNumber is not int resolvedCellNumber)
                 {
                     failedFields.Add(fieldName);
+                    continue;
+                }
+
+                if (!TryWriteCell(
+                        stamp,
+                        resolvedCellNumber,
+                        value,
+                        alignLeft))
+                {
+                    failedFields.Add(fieldName);
+                }
+                else if (field.RepeatOnAllSheets)
+                {
+                    repeatedUpdates.Add(new(fieldName, resolvedCellNumber, value, alignLeft));
+                }
+            }
+
+            if (failedFields.Count == 0 &&
+                repeatedUpdates.Count > 0 &&
+                documentKind != DocumentKind.Fragment)
+            {
+                if (!TryCollectAdditionalStamps(dynamicDocument, additionalStamps))
+                {
+                    failedFields.AddRange(repeatedUpdates.Select(update => update.FieldName));
+                }
+                else
+                {
+                    foreach (var additionalStamp in additionalStamps)
+                    {
+                        var stampFailed = false;
+                        foreach (var update in repeatedUpdates)
+                        {
+                            if (TryWriteCell(
+                                    additionalStamp,
+                                    update.CellNumber,
+                                    update.Value,
+                                    update.AlignLeft))
+                            {
+                                continue;
+                            }
+
+                            failedFields.Add(update.FieldName);
+                            stampFailed = true;
+                        }
+
+                        if (!stampFailed)
+                        {
+                            dynamic dynamicAdditionalStamp = additionalStamp;
+                            dynamicAdditionalStamp.Update();
+                        }
+                    }
                 }
             }
 
@@ -156,6 +208,10 @@ public sealed class KompasComGateway : IKompasGateway
         finally
         {
             CloseWithoutPrompt(document);
+            foreach (var additionalStamp in additionalStamps)
+            {
+                ReleaseComObject(additionalStamp);
+            }
             ReleaseComObject(stamp);
             ReleaseComObject(document);
             ReleaseComObject(documents);
@@ -264,6 +320,53 @@ public sealed class KompasComGateway : IKompasGateway
         catch
         {
             return null;
+        }
+        finally
+        {
+            ReleaseComObject(sheet);
+            ReleaseComObject(sheets);
+        }
+    }
+
+    private static bool TryCollectAdditionalStamps(dynamic document, ICollection<object> stamps)
+    {
+        object? sheets = null;
+        object? sheet = null;
+        try
+        {
+            sheets = document.LayoutSheets;
+            if (sheets is null)
+            {
+                return false;
+            }
+
+            dynamic dynamicSheets = sheets;
+            var count = Convert.ToInt32(dynamicSheets.Count);
+            for (var index = 1; index < count; index++)
+            {
+                sheet = dynamicSheets.Item(index);
+                if (sheet is null)
+                {
+                    return false;
+                }
+
+                dynamic dynamicSheet = sheet;
+                object? additionalStamp = dynamicSheet.Stamp;
+                if (additionalStamp is null)
+                {
+                    return false;
+                }
+
+                stamps.Add(additionalStamp);
+                ReleaseComObject(sheet);
+                sheet = null;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
         }
         finally
         {
@@ -393,4 +496,10 @@ public sealed class KompasComGateway : IKompasGateway
 
     private static ProcessingResult Failure(string filePath, DocumentKind kind, string message) =>
         ProcessingResult.StampFailure(filePath, kind, message);
+
+    private sealed record StampCellUpdate(
+        string FieldName,
+        int CellNumber,
+        string Value,
+        bool AlignLeft);
 }

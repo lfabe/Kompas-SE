@@ -8,10 +8,12 @@ public static class StampDateValue
     [
         "dd.MM.yyyy",
         "d.M.yyyy",
+        "dd.MM.yy",
+        "d.M.yy",
     ];
 
     public static string Format(DateOnly value) =>
-        value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        value.ToString("dd.MM.yy", CultureInfo.InvariantCulture);
 
     public static bool TryNormalize(string? value, out string normalized)
     {
