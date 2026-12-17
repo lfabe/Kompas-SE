@@ -2,9 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="КОМПАС-3D: Массовое изменение штампов"
-        Width="950"
+        Width="1200"
         Height="770"
-        MinWidth="860"
+        MinWidth="1080"
         MinHeight="770"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackgroundBrush}"
@@ -14,6 +14,35 @@
         Loaded="Window_Loaded"
         Activated="Window_Activated"
         Closing="Window_Closing">
+    <Window.Resources>
+        <!-- Fixed 9 display units per millimetre; the canvas expands, never rescales the cell. -->
+        <DataTemplate x:Key="SignaturePreviewTemplate">
+            <Grid Width="{Binding SignaturePreviewAreaWidth}" Height="{Binding SignaturePreviewAreaHeight}" Background="#F1F3F5" ClipToBounds="True">
+                <Border Width="{Binding SignaturePreviewCellWidth}" Height="{Binding SignaturePreviewCellHeight}" Background="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Image Source="{Binding SignaturePreviewImage}"
+                       Width="{Binding SignaturePreviewWidth}" Height="{Binding SignaturePreviewHeight}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Stretch="Fill" IsHitTestVisible="False">
+                    <Image.RenderTransform><TranslateTransform Y="{Binding SignaturePreviewOffsetY}" /></Image.RenderTransform>
+                </Image>
+                <Border Width="{Binding SignaturePreviewCellWidth}" Height="{Binding SignaturePreviewCellHeight}" BorderBrush="#626971" BorderThickness="0.8"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                <TextBlock Text="PNG…" FontSize="10" Foreground="#7B828C"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SignaturePreviewImage}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
     <Window.CommandBindings>
         <CommandBinding Command="NavigationCommands.Refresh"
                         CanExecute="RefreshDocuments_CanExecute"
@@ -85,47 +114,37 @@
                         </StackPanel>
                     </Grid>
 
-                    <Grid Grid.Row="2" Grid.ColumnSpan="3" Margin="0,13,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <CheckBox x:Name="ProcessDrawingsCheckBox"
-                                  Margin="0,0,28,0"
-                                  Content="Чертежи и фрагменты"
-                                  Checked="SearchCriteriaChanged"
-                                  Unchecked="SearchCriteriaChanged" />
-                        <CheckBox x:Name="ProcessSpecificationsCheckBox"
-                                  Grid.Column="1"
-                                  Margin="0,0,28,0"
-                                  Content="Спецификации"
-                                  Checked="SearchCriteriaChanged"
-                                  Unchecked="SearchCriteriaChanged" />
-                        <CheckBox x:Name="ExportPdfCheckBox"
-                                  Grid.Column="2"
-                                  Content="После обработки экспортировать в PDF" />
-                    </Grid>
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="0,13,0,0" Orientation="Horizontal">
+                        <CheckBox x:Name="ProcessDrawingsCheckBox" Margin="0,0,12,0" Content="Чертежи и фрагменты" Checked="SearchCriteriaChanged" Unchecked="SearchCriteriaChanged" />
+                        <CheckBox x:Name="ProcessSpecificationsCheckBox" Margin="0,0,12,0" Content="Спецификации" Checked="SearchCriteriaChanged" Unchecked="SearchCriteriaChanged" />
+                        <CheckBox x:Name="ReplaceSignaturesCheckBox" Margin="0,0,12,0" IsChecked="True" Content="Заменять подписи" ToolTip="Только выбранные графы с однозначно распознанным встроенным растром" />
+                        <CheckBox x:Name="ExportPdfCheckBox" Margin="0,0,12,0" Content="Экспортировать в PDF" />
+                        <CheckBox x:Name="HideOuterFrameCheckBox" IsEnabled="{Binding IsChecked, ElementName=ExportPdfCheckBox}" Content="Скрывать внешнюю рамку листа" ToolTip="CDW, без изменения исходного чертежа" />
+                    </StackPanel>
                 </Grid>
             </GroupBox>
 
             <GroupBox Grid.Row="2" Padding="14,8,14,6">
                 <GroupBox.Header>
-                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="Изменения в штампе" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="Изменения в штампе" VerticalAlignment="Center" />
+                        <Button Content="Справочник сотрудников…" Margin="16,0,0,0" Padding="10,3" Click="EmployeeDirectory_Click" />
+                    </StackPanel>
                 </GroupBox.Header>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <Grid Margin="0,0,0,5">
+                    <Grid Margin="0,0,17,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="100" />
                             <ColumnDefinition Width="200" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="145" />
+                            <ColumnDefinition Width="410" />
                         </Grid.ColumnDefinitions>
                         <CheckBox x:Name="FieldSelectionHeaderCheckBox"
                                   HorizontalAlignment="Center"
@@ -136,20 +155,27 @@
                         <TextBlock Grid.Column="1" Margin="14,0,0,0" FontWeight="SemiBold" Text="Поле" />
                         <TextBlock Grid.Column="2" Margin="10,0,0,0" FontWeight="SemiBold" Text="Значение" />
                         <TextBlock Grid.Column="3" Margin="10,0,0,0" FontWeight="SemiBold" Text="Дата" />
+                        <TextBlock Grid.Column="4" Margin="10,0,0,0" FontWeight="SemiBold" Text="Подпись" ToolTip="Предпросмотр графы 15 × 5 мм. Наведите для увеличения." />
                     </Grid>
 
                     <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="3">
-                        <ScrollViewer VerticalScrollBarVisibility="Disabled">
+                        <ScrollViewer VerticalScrollBarVisibility="Visible">
                             <ItemsControl ItemsSource="{Binding Fields}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Height="33" BorderBrush="#E4E6EA" BorderThickness="0,0,0,1">
+                                        <Border BorderBrush="#E4E6EA" BorderThickness="0,0,0,1">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="MinHeight" Value="33" />
+                                                </Style>
+                                            </Border.Style>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="100" />
                                                     <ColumnDefinition Width="200" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="145" />
+                                                    <ColumnDefinition Width="410" />
                                                 </Grid.ColumnDefinitions>
 
                                                 <Border BorderBrush="#E4E6EA" BorderThickness="0,0,1,0">
@@ -164,12 +190,22 @@
                                                                Text="{Binding Definition.DisplayName}" />
                                                 </Border>
                                                 <Border Grid.Column="2" BorderBrush="#E4E6EA" BorderThickness="0,0,1,0">
-                                                    <TextBox Margin="8,3"
-                                                             MinHeight="0"
-                                                             Padding="7,2"
-                                                             MaxLength="{Binding Definition.MaxLength}"
-                                                             LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
-                                                             Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
+                                                    <DockPanel Margin="8,3" VerticalAlignment="Center">
+                                                        <Button DockPanel.Dock="Right" Content="…" Width="28" Height="26" MinHeight="0" Padding="0" Margin="4,0,0,0"
+                                                                ToolTip="Выбрать сотрудника из общего сетевого справочника" Click="EmployeePicker_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding SupportsSignature}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <TextBox Height="26" MinHeight="0" Padding="7,2"
+                                                                 MaxLength="{Binding Definition.MaxLength}"
+                                                                 LostKeyboardFocus="FieldTextBox_LostKeyboardFocus"
+                                                                 Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" />
+                                                    </DockPanel>
                                                 </Border>
                                                 <Border Grid.Column="3">
                                                     <Grid Margin="8,3">
@@ -228,6 +264,44 @@
                                                         </DatePicker>
                                                     </Grid>
                                                 </Border>
+                                                <Grid Grid.Column="4" Margin="2,1">
+                                                    <Grid.Style>
+                                                        <Style TargetType="Grid">
+                                                            <Style.Triggers><DataTrigger Binding="{Binding SupportsSignature}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                        </Style>
+                                                    </Grid.Style>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <Button MinHeight="0" Padding="1,0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="Signature_Click" MouseRightButtonUp="Signature_Clear"
+                                                            AutomationProperties.Name="{Binding SignaturePreviewDescription}">
+                                                        <ContentPresenter x:Name="SignatureRowPreview" Content="{Binding}" ContentTemplate="{StaticResource SignaturePreviewTemplate}" />
+                                                        <Button.ToolTip>
+                                                            <ToolTip DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                                <StackPanel>
+                                                                    <TextBlock Text="Графа подписи — 15 × 5 мм" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource SignaturePreviewTemplate}" HorizontalAlignment="Center">
+                                                                        <ContentPresenter.LayoutTransform><ScaleTransform ScaleX="2.5" ScaleY="2.5" /></ContentPresenter.LayoutTransform>
+                                                                    </ContentPresenter>
+                                                                    <TextBlock Text="{Binding SignaturePreviewDescription}" TextWrapping="Wrap" MaxWidth="300" Margin="0,6,0,0" />
+                                                                    <TextBlock Text="ЛКМ — выбрать PNG; ПКМ — очистить." FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" />
+                                                                </StackPanel>
+                                                            </ToolTip>
+                                                        </Button.ToolTip>
+                                                    </Button>
+                                                    <StackPanel Grid.Row="1" Margin="12,3,12,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding SignatureSizePercent, StringFormat={}{0}%}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <Slider Minimum="10" Maximum="300" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                                                SmallChange="1" LargeChange="10" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0"
+                                                                AutomationProperties.Name="Масштаб PNG подписи"
+                                                                Value="{Binding SignatureSizePercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                        <Grid>
+                                                            <TextBlock Text="10%" FontSize="10" HorizontalAlignment="Left" Foreground="{StaticResource MutedBrush}" />
+                                                            <TextBlock Text="300%" FontSize="10" HorizontalAlignment="Right" Foreground="{StaticResource MutedBrush}" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Grid>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -273,6 +347,8 @@
                                 </ContextMenu>
                             </Button.ContextMenu>
                         </Button>
+                        <TextBlock Grid.Column="4" Text="PNG: 100% — вписать; до 300% — увеличить" TextWrapping="Wrap"
+                                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" />
                     </Grid>
                 </Grid>
             </GroupBox>

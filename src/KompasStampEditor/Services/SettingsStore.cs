@@ -17,8 +17,8 @@ public sealed class SettingsStore
     public SettingsStore(string? settingsPath = null)
     {
         SettingsPath = settingsPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "KompasStampEditor",
+            Environment.GetEnvironmentVariable("STAMPEDITOR_DIAGNOSTIC_CONFIG") ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KompasStampEditor"),
             "stamp_config.json");
     }
 

@@ -3,12 +3,12 @@ using KompasStampEditor.Models;
 
 namespace KompasStampEditor.Services;
 
-public sealed class KompasComGatewayFactory : IKompasGatewayFactory
+public sealed class KompasComGatewayFactory(bool hideOuterFrame = false) : IKompasGatewayFactory
 {
     public IKompasGateway Create() => new KompasComGateway(
         new RotActiveObjectResolver(),
         new ProgIdComActivator(),
-        new KompasPdfExporter(new PdfFilePublisher()));
+        new KompasPdfExporter(new PdfFilePublisher(), hideOuterFrame));
 }
 
 public sealed class KompasComGateway : IKompasGateway
@@ -71,7 +71,7 @@ public sealed class KompasComGateway : IKompasGateway
                 return Failure(filePath, kindFromPath, "Файл только для чтения");
             }
 
-            var documentKind = GetDocumentKind(dynamicDocument);
+            DocumentKind documentKind = GetDocumentKind(dynamicDocument);
             if (documentKind is not (DocumentKind.Drawing or DocumentKind.Fragment or DocumentKind.Specification))
             {
                 return Failure(filePath, documentKind, $"Неподдерживаемый тип документа ({(int)documentKind})");
@@ -83,10 +83,18 @@ public sealed class KompasComGateway : IKompasGateway
                 return Failure(filePath, documentKind, "Штамп не найден в документе");
             }
 
+            var signaturePaths = stampValues.Where(pair => pair.Key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal))
+                .ToDictionary(pair => pair.Key[SignatureRaster.Prefix.Length..], pair => pair.Value, StringComparer.Ordinal);
+            if (signaturePaths.Count > 0 && documentKind != DocumentKind.Drawing)
+                return Failure(filePath, documentKind, "PNG-подписи поддерживаются только в CDW.");
+            var signatureSizes = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetSizePercent(stampValues, role), StringComparer.Ordinal);
+            var signatureOffsets = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetVerticalOffset(stampValues, role), StringComparer.Ordinal);
             var failedFields = new List<string>();
             var repeatedUpdates = new List<StampCellUpdate>();
+            var dateHeightCells = new List<(string Name, int Cell)>();
             foreach (var (fieldName, rawValue) in stampValues)
             {
+                if (fieldName == SignatureRaster.ReplaceKey || SignatureRaster.IsSizeKey(fieldName) || SignatureRaster.IsOffsetKey(fieldName) || fieldName.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)) continue;
                 var field = StampFieldCatalog.All.FirstOrDefault(item =>
                     string.Equals(item.Name, fieldName, StringComparison.Ordinal) ||
                     string.Equals(item.DateValueKey, fieldName, StringComparison.Ordinal));
@@ -129,9 +137,18 @@ public sealed class KompasComGateway : IKompasGateway
                 {
                     failedFields.Add(fieldName);
                 }
-                else if (field.RepeatOnAllSheets)
+                else
                 {
-                    repeatedUpdates.Add(new(fieldName, resolvedCellNumber, value, alignLeft));
+                    if (isDate && !string.IsNullOrEmpty(value) && documentKind == DocumentKind.Drawing &&
+                        Marshal.IsComObject(stamp) && (resolvedCellNumber is 130 or 131 or 132 or 134 or 135))
+                    {
+                        dateHeightCells.Add((fieldName, resolvedCellNumber));
+                    }
+
+                    if (field.RepeatOnAllSheets)
+                    {
+                        repeatedUpdates.Add(new(fieldName, resolvedCellNumber, value, alignLeft, isDate));
+                    }
                 }
             }
 
@@ -182,23 +199,29 @@ public sealed class KompasComGateway : IKompasGateway
 
             dynamic dynamicStamp = stamp;
             dynamicStamp.Update();
+            foreach (var date in dateHeightCells)
+                if (!TryApplyDateTextHeight(stamp, date.Cell, 2.5d))
+                    return Failure(filePath, documentKind, $"Не подтверждена высота даты 2,5 мм: {date.Name}");
+            if (dateHeightCells.Count > 0) dynamicStamp.Update();
+            string? signatureMessage = signaturePaths.Count > 0 ? SignatureRaster.Insert(document, signaturePaths, signatureSizes, stampValues.TryGetValue(SignatureRaster.ReplaceKey, out var replace) && replace == "true", signatureOffsets) : null;
+            ProcessingResult WithSignature(ProcessingResult result) => signatureMessage is null ? result : result with { Message = result.Message + "; " + signatureMessage };
             dynamicDocument.Save();
 
             if (string.IsNullOrWhiteSpace(pdfOutputPath))
             {
-                return ProcessingResult.SuccessWithoutPdf(filePath, documentKind);
+                return WithSignature(ProcessingResult.SuccessWithoutPdf(filePath, documentKind));
             }
 
             try
             {
-                var pdfResult = _pdfExporter.Export(application, document, filePath, documentKind, pdfOutputPath);
+                var pdfResult = _pdfExporter.Export((object)application, document, filePath, documentKind, pdfOutputPath);
                 return pdfResult.Success
-                    ? ProcessingResult.SuccessWithPdf(filePath, documentKind, pdfOutputPath, pdfResult.Message)
-                    : ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, pdfResult.Message);
+                    ? WithSignature(ProcessingResult.SuccessWithPdf(filePath, documentKind, pdfOutputPath, pdfResult.Message))
+                    : WithSignature(ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, pdfResult.Message));
             }
             catch (Exception exception)
             {
-                return ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, exception.Message);
+                return WithSignature(ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, exception.Message));
             }
         }
         catch (Exception exception)
@@ -426,6 +449,41 @@ public sealed class KompasComGateway : IKompasGateway
         }
     }
 
+
+    private static bool TryApplyDateTextHeight(object stamp, int cellNumber, double height)
+    {
+        try
+        {
+            static object At(object target, string name, int index) => target.GetType().InvokeMember(name,
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.IgnoreCase |
+                System.Reflection.BindingFlags.OptionalParamBinding | System.Reflection.BindingFlags.GetProperty,
+                null, target, [index]) ?? throw new InvalidOperationException(name);
+            var text = At(stamp, "Text", cellNumber);
+            var items = 0;
+            for (var i = 0; i < Convert.ToInt32(ComDispatch.GetProperty(text, "Count")); i++)
+            {
+                var line = At(text, "TextLine", i);
+                for (var j = 0; j < Convert.ToInt32(ComDispatch.GetProperty(line, "Count")); j++)
+                {
+                    var item = At(line, "TextItem", j);
+                    var font = (IStampTextFont)item;
+                    font.Height = height;
+                    if (!Convert.ToBoolean(ComDispatch.InvokeMethod(item, "Update")) || Math.Abs(font.Height - height) > 0.001)
+                        return false;
+                    items++;
+                }
+            }
+            return items > 0;
+        }
+        catch { return false; }
+    }
+
+    [ComImport, Guid("a6ad008d-58d1-48b5-bd29-e6795289fe4b"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+    private interface IStampTextFont
+    {
+        [DispId(2)] double Height { get; set; }
+    }
+
     private static bool TryAlignLeft(object text)
     {
         object? textLine = null;
@@ -501,5 +559,6 @@ public sealed class KompasComGateway : IKompasGateway
         string FieldName,
         int CellNumber,
         string Value,
-        bool AlignLeft);
+        bool AlignLeft,
+        bool IsDate);
 }

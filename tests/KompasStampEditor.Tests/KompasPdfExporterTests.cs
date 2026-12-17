@@ -48,11 +48,15 @@ public sealed class KompasPdfExporterTests : IDisposable
         Assert.False(converter.ShowParameters);
         Assert.True(converter.Parameters.AllPages);
         Assert.True(converter.Parameters.SingleFile);
+        Assert.Equal(1, converter.ColorAtConvert);
+        Assert.False(converter.GrayAtConvert);
+        Assert.Equal(3, converter.Parameters.ColorType);
+        Assert.True(converter.Parameters.GrayScale);
         Assert.True(File.Exists(_outputPath));
     }
 
     [Fact]
-    public void Export_FallsBackToSaveAsWhenConverterIsUnavailable()
+    public void Export_DrawingDoesNotFallBackToUnsafeSaveAsWhenConverterIsUnavailable()
     {
         var application = new FakePdfApplication(converter: null);
         var document = new FakePdfDocument { SaveAsWritesPdf = true };
@@ -60,9 +64,9 @@ public sealed class KompasPdfExporterTests : IDisposable
 
         var result = exporter.Export(application, document, @"D:\source.cdw", DocumentKind.Drawing, _outputPath);
 
-        Assert.True(result.Success);
-        Assert.True(document.SaveAsCalled);
-        Assert.True(File.Exists(_outputPath));
+        Assert.False(result.Success);
+        Assert.False(document.SaveAsCalled);
+        Assert.False(File.Exists(_outputPath));
     }
 
     [Fact]
@@ -93,6 +97,8 @@ public sealed class FakePdfConverter
     public bool ShowParameters { get; private set; }
 
     public FakePdfParameters Parameters { get; } = new();
+    public int ColorAtConvert { get; private set; }
+    public bool GrayAtConvert { get; private set; }
 
     public string GetFilter(int docType, bool saveAs, ref int command)
     {
@@ -111,6 +117,8 @@ public sealed class FakePdfConverter
     {
         ConvertCommand = command;
         ShowParameters = showParam;
+        ColorAtConvert = Parameters.ColorType;
+        GrayAtConvert = Parameters.GrayScale;
         File.WriteAllBytes(outputFile, Encoding.ASCII.GetBytes("%PDF-1.7\nSample content"));
         return 1;
     }
@@ -125,6 +133,8 @@ public sealed class FakePdfParameters
     public int Sheets { get; set; }
 
     public int MultiPageOutput { get; set; }
+    public int ColorType { get; set; } = 3;
+    public bool GrayScale { get; set; } = true;
 }
 
 public sealed class FakePdfDocument

@@ -1,0 +1,65 @@
+<Window x:Class="KompasStampEditor.EmployeeDirectoryDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Справочник сотрудников" Width="1120" Height="740" MinWidth="1050" MinHeight="560"
+        PreviewKeyDown="Directory_PreviewKeyDown" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="14">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Text="Справочник сотрудников" FontSize="21" FontWeight="SemiBold" />
+            <TextBlock x:Name="AccessLabel" Text="Общий сетевой справочник" TextWrapping="Wrap" Foreground="#626971" Margin="0,5,0,0" />
+        </StackPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="18" />
+                <ColumnDefinition Width="720" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <TextBlock Text="Поиск" />
+                    <TextBox x:Name="SearchBox" TextChanged="Search_Changed" MinHeight="30" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+                    <Button x:Name="AddButton" Content="Добавить" Click="New_Click" MinWidth="110" />
+                    <Button x:Name="DeleteButton" Content="Удалить" Click="Delete_Click" MinWidth="95" Margin="8,0,0,0" IsEnabled="False" />
+                </StackPanel>
+                <ListBox x:Name="EmployeeList" DisplayMemberPath="DisplayName" SelectionChanged="Selection_Changed" />
+            </DockPanel>
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,5,0">
+                    <TextBlock x:Name="EditorTitle" Text="Новый сотрудник" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <TextBlock Text="ФИО" />
+                    <TextBox x:Name="FullNameBox" MaxLength="150" MinHeight="30" Margin="0,3,0,10" TextChanged="Editor_Changed" />
+                    <TextBlock Text="Фамилия для штампа" />
+                    <TextBox x:Name="StampNameBox" MaxLength="20" MinHeight="30" Margin="0,3,0,10" TextChanged="Editor_Changed" />
+                    <Button x:Name="PngButton" Content="Выбрать PNG…" Click="Png_Click" HorizontalAlignment="Left" Padding="12,4" />
+                    <Grid x:Name="PreviewArea" Width="244.25" Height="86.75" Background="#F1F3F5" ClipToBounds="True" Margin="0,10,0,5" Focusable="True" PreviewMouseLeftButtonDown="Preview_Click" AutomationProperties.Name="Предпросмотр подписи. Стрелки вверх и вниз изменяют смещение">
+                        <Border Width="236.25" Height="78.75" Background="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image x:Name="SignatureImage" Width="0" Height="0" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" IsHitTestVisible="False"><Image.RenderTransform><TranslateTransform x:Name="PreviewShift" /></Image.RenderTransform></Image>
+                        <Border Width="236.25" Height="78.75" BorderBrush="#626971" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                    </Grid>
+                    <TextBlock x:Name="SizeLabel" Text="Графа 15 × 5 мм" HorizontalAlignment="Center" Foreground="#626971" />
+                    <Slider x:Name="ScaleSlider" Minimum="10" Maximum="300" Value="100" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="Scale_Changed" Margin="0,8,0,0" />
+                    <TextBlock x:Name="OffsetLabel" Text="Смещение: 0,0 мм" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                    <TextBlock Text="↑ / ↓ — смещение подписи на 0,1 мм; ← / → — масштаб при фокусе на ползунке." TextWrapping="Wrap" Foreground="#626971" Margin="0,4,0,0" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                        <Button x:Name="ResetOffsetButton" Content="Центрировать" Click="ResetOffset_Click" Margin="0,0,8,0" MinWidth="130" />
+                        <Button x:Name="SaveCardButton" Content="Сохранить карточку" Click="SaveEntry_Click" MinWidth="160" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <StackPanel Grid.Row="2" Margin="0,14,0,0">
+            <TextBlock Text="Подписи можно добавлять только с разрешения владельцев. Данные сохраняются на сетевом диске; право изменения определяет Windows." TextWrapping="Wrap" Foreground="#626971" Margin="0,0,0,10" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Отмена" IsCancel="True" MinWidth="100" Margin="0,0,8,0" />
+                <Button x:Name="SaveDirectoryButton" Content="Сохранить справочник" Click="SaveCatalog_Click" MinWidth="185" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

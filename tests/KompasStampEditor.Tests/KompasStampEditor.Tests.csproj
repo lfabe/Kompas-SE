@@ -26,5 +26,6 @@
 
   <ItemGroup>
     <Using Include="System.IO" />
+    <None Update="Fixtures\*.pdf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

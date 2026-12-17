@@ -18,7 +18,9 @@ public partial class MainWindow : Window
 
     private readonly SettingsStore _settingsStore = new();
     private readonly NamedTemplateStore _namedTemplateStore = new();
-    private readonly DocumentProcessingService _processingService = new(new KompasComGatewayFactory());
+    private EmployeeCatalog? _employeeCatalog;
+    private readonly NetworkEmployeeStore _employeeStore = new();
+    private string? _employeeRevision;
     private AppSettings _settings = new();
     private NamedTemplateCatalog _templateCatalog = new();
     private CancellationTokenSource? _scanCancellation;
@@ -158,6 +160,8 @@ public partial class MainWindow : Window
             field.Apply = false;
             field.Value = string.Empty;
             field.DateValue = string.Empty;
+            field.SignaturePath = null;
+            field.SignatureSizePercent = SignatureRaster.DefaultSizePercent;
         }
 
         TemplateComboBox.SelectedItem = null;
@@ -325,11 +329,94 @@ public partial class MainWindow : Window
         }
 
         _settings.SelectedTemplateName = name;
+        foreach (var field in Fields) field.SignaturePath = null;
         ApplyTemplateFields(template, clearMissing: true);
         UpdateReadyState();
     }
 
     private void FieldApplyChanged(object sender, RoutedEventArgs e) => UpdateReadyState();
+
+    private EmployeeCatalog RefreshEmployeeCatalog()
+    {
+        var (catalog, revision) = _employeeStore.Read();
+        if (_employeeCatalog is not null && string.Equals(_employeeRevision, revision, StringComparison.Ordinal))
+        {
+            catalog.Dispose();
+            return _employeeCatalog;
+        }
+        var hadSelections = Fields.Any(field => field.HasEmployeeSelection);
+        foreach (var field in Fields) field.ClearEmployeeSelection();
+        _employeeCatalog?.Dispose();
+        _employeeCatalog = catalog;
+        _employeeRevision = revision;
+        if (hadSelections) ShowWarning("Общий справочник обновился. Выберите сотрудников заново; ранее выбранные из справочника подписи сброшены.");
+        return catalog;
+    }
+
+    private void EmployeePicker_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isProcessing || sender is not Button { DataContext: StampFieldInput field } || !field.SupportsSignature) return;
+        try
+        {
+            var catalog = RefreshEmployeeCatalog();
+            if (catalog.Entries.Count == 0)
+            {
+                ShowWarning("Общий справочник пока пуст. Обратитесь к ответственному за справочник. Ручной выбор PNG доступен.");
+                return;
+            }
+            var dialog = new EmployeePickerDialog(catalog.Entries) { Owner = this };
+            if (dialog.ShowDialog() != true || dialog.SelectedEmployee is not { } employee) return;
+            field.SelectEmployee(employee, catalog.GetSignaturePath(employee));
+            UpdateReadyState();
+        }
+        catch (Exception ex) { ShowWarning($"Не удалось загрузить сетевой справочник. Ручной выбор PNG доступен.\n{ex.Message}"); }
+    }
+
+    private void EmployeeDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isProcessing) return;
+        try
+        {
+            _employeeStore.EnsureFolder();
+            var (initial, revision) = _employeeStore.Read();
+            using (initial)
+            {
+                var canEdit = _employeeStore.CanWrite();
+                var entries = initial.Entries;
+                if (canEdit && revision is null && File.Exists(EmployeeCatalog.DraftPath) &&
+                    MessageBox.Show(this, "Перенести ранее заполненный локальный справочник в общий? Данные будут опубликованы только после сохранения.", "Справочник", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                {
+                    using var draft = EmployeeCatalog.LoadDraftOrEmbedded();
+                    entries = draft.Entries.ToArray();
+                }
+                var dialog = new EmployeeDirectoryDialog(entries, canEdit, updated => _employeeStore.Save(updated, revision)) { Owner = this };
+                if (dialog.ShowDialog() != true) return;
+                RefreshEmployeeCatalog();
+                UpdateReadyState();
+            }
+        }
+        catch (Exception ex) { ShowWarning($"Не удалось открыть или обновить общий справочник: {ex.Message}"); }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _employeeCatalog?.Dispose();
+        base.OnClosed(e);
+    }
+
+    private void Signature_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: StampFieldInput field } || !field.SupportsSignature) return;
+        var dialog = new OpenFileDialog { Filter = "PNG (*.png)|*.png", CheckFileExists = true };
+        if (dialog.ShowDialog(this) != true) return;
+        try { field.SignaturePath = dialog.FileName; UpdateReadyState(); }
+        catch (Exception ex) { ShowWarning(ex.Message); }
+    }
+
+    private void Signature_Clear(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Button { DataContext: StampFieldInput field }) { field.SignaturePath = null; UpdateReadyState(); e.Handled = true; }
+    }
 
     private async void StartProcessing_Click(object sender, RoutedEventArgs e)
     {
@@ -351,6 +438,18 @@ public partial class MainWindow : Window
         {
             ShowWarning("Не выбран ни один тип документов для обработки.");
             return;
+        }
+
+        // Do not process a cached catalog signature after the shared catalog changed or became inaccessible.
+        if (Fields.Any(field => field.HasEmployeeSelection))
+        {
+            try
+            {
+                var previous = _employeeRevision;
+                RefreshEmployeeCatalog();
+                if (!string.Equals(previous, _employeeRevision, StringComparison.Ordinal)) { UpdateReadyState(); return; }
+            }
+            catch (Exception ex) { ShowWarning($"Не удалось подтвердить актуальность общего справочника. Обработка не начата.\n{ex.Message}"); return; }
         }
 
         Dictionary<string, string> values;
@@ -398,6 +497,23 @@ public partial class MainWindow : Window
         SetProcessingState(true);
         try
         {
+            if (values.Keys.Any(key => key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)))
+            {
+                if (files.Any(path => DocumentKindExtensions.FromPath(path) != DocumentKind.Drawing))
+                { ShowWarning("PNG-подписи поддерживаются только в CDW. Исключите SPW и FRW из пакета."); return; }
+                var replaceExisting = ReplaceSignaturesCheckBox.IsChecked == true;
+                if (replaceExisting) values[SignatureRaster.ReplaceKey] = "true";
+                var replacementWarning = replaceExisting
+                    ? "\nВ выбранных графах будут заменены однозначно распознанные встроенные растры. Старые PNG не содержат надёжной метки подписанта. Убедитесь, что это подписи, а не другие изображения, и что замена разрешена.\n"
+                    : "\nЗанятые графы будут пропущены.\n";
+                var signatureEntries = values.Where(pair => pair.Key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)).ToArray();
+                var roles = string.Join("\n", signatureEntries.Select(pair => $"{pair.Key}: {Fields.First(field => field.Definition.Name == pair.Key[SignatureRaster.Prefix.Length..]).SignatureLabel} ({SignatureRaster.GetSizePercent(values, pair.Key[SignatureRaster.Prefix.Length..])}%; Y={SignatureRaster.GetVerticalOffset(values, pair.Key[SignatureRaster.Prefix.Length..]):+0.0;-0.0;0.0} мм)"));
+                var revisionWarning = signatureEntries.Any(pair => pair.Key == SignatureRaster.Prefix + "Изм.")
+                    ? "\nПодпись изменения размещается в первой строке таблицы изменений первого листа. На последующих листах PNG не проставляется.\n" : string.Empty;
+                var sizeWarning = signatureEntries.Any(pair => SignatureRaster.GetSizePercent(values, pair.Key[SignatureRaster.Prefix.Length..]) > 100)
+                    ? "\nРазмер свыше 100% может перекрывать соседние графы и подписи. Проверьте предпросмотр.\n" : string.Empty;
+                if (MessageBox.Show(this, $"Подписи будут вставлены в выбранные CDW. Поддерживаются оформление №1 первого листа, №2 последующих; A0–A4 и кратные форматы. Перед обработкой рабочих документов рекомендуется создать резервные копии.\nФайлов: {files.Count}\n{roles}\n{sizeWarning}{revisionWarning}{replacementWarning}\nПодтверждаете право использовать эти изображения в каждом выбранном документе?", "Вставка PNG", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            }
             if (files.Count > _settings.MaxFilesLimit &&
                 MessageBox.Show(
                     this,
@@ -409,6 +525,12 @@ public partial class MainWindow : Window
                 return;
             }
 
+            var hideOuterFrame = ExportPdfCheckBox.IsChecked == true && HideOuterFrameCheckBox.IsChecked == true;
+            if (hideOuterFrame && files.Any(path => DocumentKindExtensions.FromPath(path) != DocumentKind.Drawing))
+            {
+                ShowWarning("Скрытие внешней рамки поддерживается только в CDW. Исключите SPW и FRW из пакета.");
+                return;
+            }
             IReadOnlyList<DocumentProcessingItem> items;
             string? pdfFolder = null;
             if (ExportPdfCheckBox.IsChecked == true)
@@ -441,10 +563,12 @@ public partial class MainWindow : Window
 
             await SaveSettingsAsync();
             BeginBatchLog(folder, files, values.Keys, pdfFolder);
+            if (hideOuterFrame) AppendResult("PDF: скрытие внешней рамки включено.");
             ShowKompasConnectionStatus();
 
             var progress = new Progress<ProcessingProgress>(UpdateProgress);
-            var results = await _processingService.ProcessAsync(items, values, progress);
+            var processingService = new DocumentProcessingService(new KompasComGatewayFactory(hideOuterFrame));
+            var results = await processingService.ProcessAsync(items, values, progress);
             var summary = ProcessingSummary.From(results);
 
             AppendResult("--------------------------------------------------");
@@ -548,6 +672,7 @@ public partial class MainWindow : Window
         ProcessDrawingsCheckBox.IsChecked = _settings.ProcessDrawings;
         ProcessSpecificationsCheckBox.IsChecked = _settings.ProcessSpecifications;
         ExportPdfCheckBox.IsChecked = false;
+        HideOuterFrameCheckBox.IsChecked = false;
 
         foreach (var field in Fields)
         {
@@ -712,7 +837,7 @@ public partial class MainWindow : Window
         }
 
         var snapshot = CaptureSearchSnapshot();
-        var hasSelectedFields = Fields.Any(field => field.Apply);
+        var hasSelectedFields = Fields.Any(field => field.Apply || field.SignaturePath is not null);
         StartButton.IsEnabled = Directory.Exists(snapshot.Folder) &&
             (snapshot.ProcessDrawings || snapshot.ProcessSpecifications) &&
             _scanError is null &&
@@ -848,7 +973,7 @@ public partial class MainWindow : Window
         var details = result.Outcome switch
         {
             ProcessingOutcome.Success when result.PdfCreated && result.PdfPath is not null =>
-                $"{result.Message}: {Path.GetFileName(result.PdfPath)}",
+                $"{result.Message}: {Path.GetFileName(result.PdfPath)}; {result.PdfMessage}",
             ProcessingOutcome.PartialSuccess when !string.IsNullOrWhiteSpace(result.PdfMessage) =>
                 $"{result.Message}: {result.PdfMessage}",
             _ => result.Message,
@@ -874,7 +999,7 @@ public partial class MainWindow : Window
                 _scanError is null &&
                 _scannedSnapshot == snapshot &&
                 _scannedFiles.Count > 0 &&
-                Fields.Any(field => field.Apply);
+                Fields.Any(field => field.Apply || field.SignaturePath is not null);
         }
     }
 
@@ -897,6 +1022,13 @@ public partial class MainWindow : Window
     private void AppendResult(string message)
     {
         ResultTextBox.Text = ProcessingLogText.Append(ResultTextBox.Text, message);
+        var diagnosticLog = Environment.GetEnvironmentVariable("STAMPEDITOR_DIAGNOSTIC_LOG");
+        if (!string.IsNullOrWhiteSpace(diagnosticLog))
+        {
+            try { File.AppendAllText(diagnosticLog, $"{DateTime.Now:O} {message}{Environment.NewLine}"); }
+            catch (IOException) { /* UI retains the result even when the diagnostic drive is unavailable. */ }
+            catch (UnauthorizedAccessException) { }
+        }
         ResultTextBox.CaretIndex = ResultTextBox.Text.Length;
         ResultTextBox.ScrollToEnd();
     }

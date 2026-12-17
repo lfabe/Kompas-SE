@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AssemblyName>KompasStampEditor</AssemblyName>
     <RootNamespace>KompasStampEditor</RootNamespace>
-    <Version>2.1.0</Version>
+    <Version>2.3.5</Version>
     <Product>KompasStampEditor</Product>
     <Description>Массовое изменение штампов документов КОМПАС-3D</Description>
     <Authors>KompasStampEditor contributors</Authors>
@@ -15,7 +15,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="PDFsharp" Version="6.2.3" />
     <Resource Include="Assets\kompas_icon_modern_v2.ico" />
+    <EmbeddedResource Include="Assets\Employees.json" LogicalName="KompasStampEditor.Employees.json" />
     <InternalsVisibleTo Include="KompasStampEditor.Tests" />
   </ItemGroup>
 </Project>

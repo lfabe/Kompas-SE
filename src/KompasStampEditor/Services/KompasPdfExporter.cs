@@ -4,7 +4,7 @@ using KompasStampEditor.Models;
 
 namespace KompasStampEditor.Services;
 
-public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
+public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuterFrame = false) : IPdfExporter
 {
     private readonly PdfFilePublisher _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
 
@@ -20,13 +20,20 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceFilePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
 
+        if (hideOuterFrame && kind != DocumentKind.Drawing)
+            return PdfExportResult.Failed("Скрытие внешней рамки пока поддерживается только в CDW.");
+
         return _publisher.Publish(outputPath, temporaryPath =>
         {
-            var converterResult = TryExportWithConverter(application, sourceFilePath, temporaryPath);
+            var converterResult = TryExportWithConverter(application, sourceFilePath, temporaryPath, hideOuterFrame, kind != DocumentKind.Drawing);
             if (converterResult.Success)
             {
-                return converterResult;
+                if (!hideOuterFrame) return converterResult;
+                var count = PdfOuterFrame.RemoveFromFile(temporaryPath);
+                return PdfExportResult.Succeeded($"{converterResult.Message}; внешняя рамка удалена: {count} лист(ов), без смещения");
             }
+            // Never silently fall back to a differently configured PDF when hiding a frame.
+            if (hideOuterFrame || kind == DocumentKind.Drawing) return converterResult;
 
             var saveAsResult = TryExportWithSaveAs(document, temporaryPath);
             if (saveAsResult.Success)
@@ -42,10 +49,16 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
     private static PdfExportResult TryExportWithConverter(
         object application,
         string sourceFilePath,
-        string temporaryPath)
+        string temporaryPath,
+        bool hideOuterFrame, bool allowActiveFallback)
     {
         object? converter = null;
         object? parameters = null;
+        object? originalColor = null;
+        object? originalGray = null;
+        object? originalFlags = null;
+        object? originalCrop = null;
+        var colorConfigured = false;
 
         try
         {
@@ -75,12 +88,34 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
                 parameters = ComDispatch.InvokeMethod(converter, "ConverterParameters", command);
                 if (parameters is not null)
                 {
-                    ConfigureConverterParameters(parameters);
+                    originalColor = ComDispatch.GetProperty(parameters, "ColorType");
+                    originalGray = ComDispatch.GetProperty(parameters, "GrayScale");
+                    if (originalColor is not null && originalGray is not null)
+                    {
+                        ConfigureConverterParameters(parameters);
+                        colorConfigured = Convert.ToInt32(ComDispatch.GetProperty(parameters, "ColorType")) == 1 &&
+                            !Convert.ToBoolean(ComDispatch.GetProperty(parameters, "GrayScale"));
+                    }
                 }
             }
             catch
             {
                 // Proceed with default parameters if ConverterParameters fails
+            }
+
+            if (hideOuterFrame)
+            {
+                if (parameters is null || !colorConfigured)
+                    return PdfExportResult.Failed("PDF: режим цвета не подтверждён.");
+                originalFlags = ComDispatch.GetProperty(parameters, "FilterFlags");
+                originalCrop = ComDispatch.GetProperty(parameters, "CutByFormat");
+                if (originalFlags is null || originalCrop is null)
+                    return PdfExportResult.Failed("PDF: параметры рамки и формата недоступны.");
+                var flags = Convert.ToInt32(originalFlags) | 2;
+                if (!TrySet(parameters, "FilterFlags", flags) || !TrySet(parameters, "CutByFormat", true) ||
+                    Convert.ToInt32(ComDispatch.GetProperty(parameters, "FilterFlags")) != flags ||
+                    !Convert.ToBoolean(ComDispatch.GetProperty(parameters, "CutByFormat")))
+                    return PdfExportResult.Failed("PDF: не удалось подтвердить штатный экспорт с внешней рамкой.");
             }
 
             // Try first with sourceFilePath (required by Pdf2d.dll), then fallback to string.Empty
@@ -101,7 +136,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
             }
 
             var resultCode = convertReturn is not null ? Convert.ToInt32(convertReturn) : 0;
-            if (resultCode != 1 && !File.Exists(temporaryPath))
+            if (allowActiveFallback && !File.Exists(temporaryPath))
             {
                 convertReturn = ComDispatch.InvokeMethod(
                     converter,
@@ -113,12 +148,14 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
                 resultCode = Convert.ToInt32(convertReturn);
             }
 
-            if (resultCode != 1 && !File.Exists(temporaryPath))
+            if (!File.Exists(temporaryPath))
             {
-                return PdfExportResult.Failed($"Convert вернул {resultCode}");
+                return PdfExportResult.Failed($"Convert вернул {resultCode}, PDF не создан; небезопасный SaveAs для CDW отключён.");
             }
 
-            return PdfExportResult.Succeeded();
+            return PdfExportResult.Succeeded(colorConfigured
+                ? "PDF создан; ColorType=1, GrayScale=False"
+                : "PDF создан; режим цвета конвертера не подтверждён");
         }
         catch (Exception exception)
         {
@@ -126,6 +163,13 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
         }
         finally
         {
+            if (parameters is not null)
+            {
+                if (originalFlags is not null) TrySet(parameters, "FilterFlags", originalFlags);
+                if (originalCrop is not null) TrySet(parameters, "CutByFormat", originalCrop);
+                if (originalColor is not null) TrySet(parameters, "ColorType", originalColor);
+                if (originalGray is not null) TrySet(parameters, "GrayScale", originalGray);
+            }
             ReleaseComObject(parameters);
             ReleaseComObject(converter);
         }
@@ -174,10 +218,28 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
 
     private static void ConfigureConverterParameters(object parameters)
     {
-        try { ComDispatch.SetProperty(parameters, "AllPages", true); } catch { }
-        try { ComDispatch.SetProperty(parameters, "SingleFile", true); } catch { }
-        try { ComDispatch.SetProperty(parameters, "Sheets", 0); } catch { }
-        try { ComDispatch.SetProperty(parameters, "MultiPageOutput", 1); } catch { }
+        TrySet(parameters, "AllPages", true);
+        TrySet(parameters, "SingleFile", true);
+        TrySet(parameters, "Sheets", 0);
+        TrySet(parameters, "MultiPageOutput", 1);
+
+        // Verified against KOMPAS-3D v24 exported PDF: black vector graphics and colored rasters.
+        TrySet(parameters, "ColorType", 1);
+        TrySet(parameters, "GrayScale", false);
+        // Leave frame and other export filters to the existing KOMPAS settings.
+    }
+
+    private static bool TrySet(object target, string propertyName, object value)
+    {
+        try
+        {
+            ComDispatch.SetProperty(target, propertyName, value);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static PdfExportResult TryExportWithSaveAs(object document, string temporaryPath)
@@ -186,7 +248,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher) : IPdfExporter
         {
             ComDispatch.InvokeMethod(document, "SaveAs", temporaryPath);
             return File.Exists(temporaryPath)
-                ? PdfExportResult.Succeeded()
+                ? PdfExportResult.Succeeded("PDF создан через SaveAs; режим цвета не подтверждён")
                 : PdfExportResult.Failed("Файл не создан");
         }
         catch (Exception exception)

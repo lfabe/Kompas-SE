@@ -17,8 +17,8 @@ public sealed class NamedTemplateStore
     public NamedTemplateStore(string? storePath = null)
     {
         StorePath = storePath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "KompasStampEditor",
+            Environment.GetEnvironmentVariable("STAMPEDITOR_DIAGNOSTIC_CONFIG") ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KompasStampEditor"),
             "templates.json");
     }
 

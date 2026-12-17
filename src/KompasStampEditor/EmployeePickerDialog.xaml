@@ -1,0 +1,27 @@
+<Window x:Class="KompasStampEditor.EmployeePickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Справочник сотрудников" Width="570" Height="460" MinWidth="460" MinHeight="340"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="14">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Выберите сотрудника" FontWeight="SemiBold" FontSize="19" />
+        <StackPanel Grid.Row="1" Margin="0,14,0,10">
+            <TextBlock Text="Поиск по ФИО или фамилии в штампе" Margin="0,0,0,4" />
+            <TextBox x:Name="SearchBox" MinHeight="30" TextChanged="Search_Changed" />
+        </StackPanel>
+        <ListBox Grid.Row="2" x:Name="EmployeesList" DisplayMemberPath="DisplayName" SelectionChanged="Selection_Changed" MouseDoubleClick="Employee_DoubleClick" />
+        <StackPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="CatalogDescription" Text="Общий сетевой справочник. Выбор подставит фамилию, PNG и сохранённый масштаб; перед обработкой потребуется подтверждение права применения подписи." TextWrapping="Wrap" Foreground="#626971" Margin="0,0,0,12" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Отмена" IsCancel="True" Margin="0,0,8,0" MinWidth="100" />
+                <Button x:Name="ChooseButton" Content="Выбрать" IsDefault="True" IsEnabled="False" Click="Choose_Click" MinWidth="100" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>
