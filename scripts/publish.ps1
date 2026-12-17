@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Sign,
     [string]$CertificateThumbprint,
@@ -57,6 +57,28 @@ if ($Sign) {
 
     if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
         throw "Не удалось подписать EXE: $($signature.StatusMessage)"
+    }
+}
+
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'THIRD-PARTY-NOTICES.md') -Destination $outputDirectory
+# Include notices shipped by the resolved runtime NuGet dependencies, when present.
+$assets = Join-Path (Split-Path -Parent $projectPath) 'obj\project.assets.json'
+if (Test-Path -LiteralPath $assets) {
+    $data = Get-Content -LiteralPath $assets -Raw | ConvertFrom-Json
+    $packageNotices = Join-Path $outputDirectory 'licenses'
+    foreach ($library in $data.libraries.PSObject.Properties) {
+        if ($library.Value.type -ne 'package') { continue }
+        foreach ($folder in $data.packageFolders.PSObject.Properties.Name) {
+            $packagePath = Join-Path $folder $library.Value.path
+            if (-not (Test-Path -LiteralPath $packagePath)) { continue }
+            $noticeFiles = @(Get-ChildItem -LiteralPath $packagePath -File | Where-Object { $_.Name -match '^(LICENSE|NOTICE|THIRD[-_ ]?PARTY)' })
+            if ($noticeFiles.Count -gt 0) {
+                $destination = Join-Path $packageNotices ($library.Name -replace '/', '_')
+                New-Item -ItemType Directory -Force -Path $destination | Out-Null
+                foreach ($notice in $noticeFiles) { Copy-Item -LiteralPath $notice.FullName -Destination $destination }
+            }
+            break
+        }
     }
 }
 
