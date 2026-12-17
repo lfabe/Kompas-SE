@@ -1,0 +1,78 @@
+name: Package and publish Kompas Stamp Editor 2.3.5
+on:
+  push:
+    branches: [release-build/kompas-se-2.3.5]
+permissions: {}
+env:
+  RELEASE_SHA: 456a95dc29210064a23e9c0d9e1b528d9f08762f
+jobs:
+  package:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 456a95dc29210064a23e9c0d9e1b528d9f08762f
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test and package exact merge commit
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:RELEASE_SHA) { throw 'Unexpected checkout' }
+          dotnet test KompasStampEditor.sln --configuration Release --filter 'Category!=KompasLive'
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          dotnet restore src/KompasStampEditor/KompasStampEditor.csproj -r win-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          ./scripts/publish.ps1
+          $exe = Get-Item artifacts/publish/KompasStampEditor.exe -ErrorAction Stop
+          if ($exe.VersionInfo.FileVersion -notin @('2.3.5', '2.3.5.0')) { throw 'Wrong file version' }
+          $zip = 'KompasStampEditor-2.3.5-win-x64.zip'
+          Compress-Archive -Path 'artifacts/publish/*' -DestinationPath $zip -CompressionLevel Optimal
+          Expand-Archive -Path $zip -DestinationPath verified-package
+          foreach ($name in @('KompasStampEditor.exe','THIRD-PARTY-NOTICES.md')) {
+            if (!(Test-Path (Join-Path verified-package $name))) { throw ('Missing: '+$name) }
+          }
+          if ((Get-FileHash verified-package/KompasStampEditor.exe).Hash -ne (Get-FileHash $exe.FullName).Hash) { throw 'ZIP executable mismatch' }
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $zip | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: |
+            KompasStampEditor-2.3.5-win-x64.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+      - name: Publish release and verify assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          cat > release.md <<'EOF'
+          ## Что нового
+          - PNG-подписи в пяти графах основного штампа и первой строке таблицы изменений CDW. Масштаб 10–300%, предпросмотр и вертикальное смещение.
+          - Справочник сотрудников с локальным или общим расположением.
+          - PDF: сохранение цвета растров при чёрно-белой векторной графике, скрытие внешней рамки и поддержка кратных форматов.
+
+          ## Установка
+          Распакуйте ZIP и запустите KompasStampEditor.exe. Нужны Windows x64, .NET 8 Desktop Runtime x64 и установленный КОМПАС‑3D.
+
+          ## Известные ограничения
+          - **Перед обработкой существующих чертежей снимите флажок «Заменять подписи», если замена не нужна.** Он включён по умолчанию; программа определяет прежнюю подпись по размеру и расположению, поэтому может удалить посторонний встроенный растр. При замене работайте с копиями и проверьте результат.
+          - PNG-подписи являются изображениями, а не электронной подписью. Вставка поддерживается на первом листе CDW со стандартным оформлением.
+          - КОМПАС‑3D v24 может не создать PDF для формата A0×3. Справочник DAT не предназначен для защиты конфиденциальных данных и несовместим с предыдущим внутренним форматом.
+          - Сборка и тесты без КОМПАСа выполнены в Windows CI. Интеграция с установленным КОМПАСом в этом выпуске отдельно не перепроверялась.
+          EOF
+          gh release create v2.3.5 KompasStampEditor-2.3.5-win-x64.zip SHA256SUMS.txt --repo lfabe/Kompas-SE --target "$RELEASE_SHA" --title 'Kompas Stamp Editor 2.3.5' --notes-file release.md --latest
+          gh release view v2.3.5 --repo lfabe/Kompas-SE --json url,tagName,isDraft,isPrerelease,assets
