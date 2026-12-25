@@ -108,6 +108,15 @@ public sealed class KompasPdfExporterTests : IDisposable
         Assert.False(converter.GrayAtConvert);
         Assert.Equal(3, converter.Parameters.ColorType);
         Assert.True(converter.Parameters.GrayScale);
+        Assert.Equal(300, converter.ResolutionAtConvert);
+        Assert.False(converter.CropAtConvert);
+        var drawing = exporter.Export(application, document, @"D:\source.cdw", DocumentKind.Drawing, _outputPath);
+        Assert.True(drawing.Success, drawing.Message);
+        Assert.Equal(600, converter.ResolutionAtConvert);
+        Assert.True(converter.CropAtConvert);
+        Assert.Equal(300, converter.Parameters.Resolution);
+        Assert.False(converter.Parameters.CutByFormat);
+        Assert.Equal(0, converter.Parameters.FilterFlags);
         Assert.True(File.Exists(_outputPath));
     }
 
@@ -155,6 +164,8 @@ public sealed class FakePdfConverter
 
     public FakePdfParameters Parameters { get; } = new();
     public int ColorAtConvert { get; private set; }
+    public int ResolutionAtConvert { get; private set; }
+    public bool CropAtConvert { get; private set; }
     public bool GrayAtConvert { get; private set; }
 
     public string GetFilter(int docType, bool saveAs, ref int command)
@@ -175,6 +186,8 @@ public sealed class FakePdfConverter
         ConvertCommand = command;
         ShowParameters = showParam;
         ColorAtConvert = Parameters.ColorType;
+        ResolutionAtConvert = Parameters.Resolution;
+        CropAtConvert = Parameters.CutByFormat;
         GrayAtConvert = Parameters.GrayScale;
         if (Fixture is null) File.WriteAllBytes(outputFile, Encoding.ASCII.GetBytes("%PDF-1.7\nSample content"));
         else File.Copy(Fixture, outputFile);
@@ -184,6 +197,7 @@ public sealed class FakePdfConverter
 
 public sealed class FakePdfParameters
 {
+    public int Resolution { get; set; } = 300;
     public int FilterFlags { get; set; }
     public bool CutByFormat { get; set; }
     public bool AllPages { get; set; }

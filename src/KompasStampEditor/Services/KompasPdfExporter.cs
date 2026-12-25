@@ -28,7 +28,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         {
             // Never sign the active document as a fallback for a failed file conversion.
             var converterResult = TryExportWithConverter(application, sourceFilePath, temporaryPath,
-                hideOuterFrame || finishPdf is not null, kind != DocumentKind.Drawing && finishPdf is null);
+                drawing: kind == DocumentKind.Drawing, placingSignatures: finishPdf is not null);
             if (converterResult.Success)
             {
                 finishPdf?.Invoke(temporaryPath);
@@ -54,7 +54,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         object application,
         string sourceFilePath,
         string temporaryPath,
-        bool requireExactSheet, bool allowActiveFallback)
+        bool drawing, bool placingSignatures)
     {
         object? converter = null;
         object? parameters = null;
@@ -62,6 +62,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         object? originalGray = null;
         object? originalFlags = null;
         object? originalCrop = null;
+        object? originalResolution = null;
         var colorConfigured = false;
 
         try
@@ -107,7 +108,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
                 // Proceed with default parameters if ConverterParameters fails
             }
 
-            if (requireExactSheet)
+            if (drawing || placingSignatures)
             {
                 if (parameters is null || !colorConfigured)
                     return PdfExportResult.Failed("PDF: режим цвета не подтверждён.");
@@ -115,6 +116,15 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
                 originalCrop = ComDispatch.GetProperty(parameters, "CutByFormat");
                 if (originalFlags is null || originalCrop is null)
                     return PdfExportResult.Failed("PDF: параметры рамки и формата недоступны.");
+                // Match the 0.12 pt grid used to validate the CDW frame. Both exports
+                // must have identical geometry regardless of the user's PDF preset.
+                if (drawing)
+                {
+                    originalResolution = ComDispatch.GetProperty(parameters, "Resolution");
+                    if (originalResolution is null || !TrySet(parameters, "Resolution", 600) ||
+                        Convert.ToInt32(ComDispatch.GetProperty(parameters, "Resolution")) != 600)
+                        return PdfExportResult.Failed("PDF: конвертер не подтвердил разрешение 600 dpi.");
+                }
                 var flags = Convert.ToInt32(originalFlags) | 2;
                 if (!TrySet(parameters, "FilterFlags", flags) || !TrySet(parameters, "CutByFormat", true) ||
                     Convert.ToInt32(ComDispatch.GetProperty(parameters, "FilterFlags")) != flags ||
@@ -140,7 +150,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
             }
 
             var resultCode = convertReturn is not null ? Convert.ToInt32(convertReturn) : 0;
-            if (allowActiveFallback && !File.Exists(temporaryPath))
+            if (!drawing && !placingSignatures && !File.Exists(temporaryPath))
             {
                 convertReturn = ComDispatch.InvokeMethod(
                     converter,
@@ -154,7 +164,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
 
             if (!File.Exists(temporaryPath))
             {
-                return PdfExportResult.Failed($"Convert вернул {resultCode}, PDF не создан; небезопасный SaveAs для CDW отключён.");
+                return PdfExportResult.Failed($"Convert вернул {resultCode}, PDF не создан.");
             }
 
             return PdfExportResult.Succeeded(colorConfigured
@@ -169,6 +179,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         {
             if (parameters is not null)
             {
+                if (originalResolution is not null) TrySet(parameters, "Resolution", originalResolution);
                 if (originalFlags is not null) TrySet(parameters, "FilterFlags", originalFlags);
                 if (originalCrop is not null) TrySet(parameters, "CutByFormat", originalCrop);
                 if (originalColor is not null) TrySet(parameters, "ColorType", originalColor);
