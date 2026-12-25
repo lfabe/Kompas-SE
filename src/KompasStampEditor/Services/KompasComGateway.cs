@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using KompasStampEditor.Models;
 
@@ -13,6 +14,11 @@ public sealed class KompasComGatewayFactory(bool hideOuterFrame = false) : IKomp
 
 public sealed class KompasComGateway : IKompasGateway
 {
+    private const int WorkTypeCell = 10;
+    private const int SpecificationControlCell = 113;
+    private const int SpecificationControlDateCell = 133;
+    private static readonly StampFieldDefinition TechnicalControl = StampFieldCatalog.Get("Т.контр.");
+
     private readonly IActiveObjectResolver _activeObjectResolver;
     private readonly IComActivator _activator;
     private readonly IPdfExporter _pdfExporter;
@@ -49,7 +55,14 @@ public sealed class KompasComGateway : IKompasGateway
         ArgumentNullException.ThrowIfNull(stampValues);
 
         var kindFromPath = DocumentKindExtensions.FromPath(filePath);
+        var signaturePaths = stampValues.Where(pair => pair.Key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal))
+            .ToDictionary(pair => pair.Key[SignatureRaster.Prefix.Length..], pair => pair.Value, StringComparer.Ordinal);
+        var signSpecification = kindFromPath == DocumentKind.Specification && signaturePaths.Count > 0;
+        if (signSpecification && string.IsNullOrWhiteSpace(pdfOutputPath))
+            return Failure(filePath, kindFromPath, "Для PNG-подписей спецификаций включите экспорт PDF.");
+        var pdfOnly = signSpecification && stampValues.Keys.All(IsSignatureOption);
         object? documents = null;
+        var restoreSynchronization = false;
         object? document = null;
         object? stamp = null;
         var additionalStamps = new List<object>();
@@ -59,42 +72,63 @@ public sealed class KompasComGateway : IKompasGateway
             dynamic application = EnsureApplication();
             documents = application.Documents;
             dynamic dynamicDocuments = documents;
-            document = dynamicDocuments.Open(filePath, false, false);
+            // With synchronization enabled even a silent "No" can remove unmatched rows.
+            if (kindFromPath == DocumentKind.Specification && dynamicDocuments.DocumentSynchronize)
+            {
+                restoreSynchronization = true;
+                dynamicDocuments.DocumentSynchronize = false;
+                if (dynamicDocuments.DocumentSynchronize)
+                {
+                    return Failure(filePath, kindFromPath, "Не удалось отключить синхронизацию спецификации");
+                }
+            }
+
+            document = dynamicDocuments.Open(filePath, false, pdfOnly);
             if (document is null)
             {
                 return Failure(filePath, kindFromPath, "Не удалось открыть документ");
             }
 
             dynamic dynamicDocument = document;
-            if (IsReadOnly(dynamicDocument))
+            if (!pdfOnly && IsReadOnly(dynamicDocument))
             {
                 return Failure(filePath, kindFromPath, "Файл только для чтения");
             }
 
-            DocumentKind documentKind = GetDocumentKind(dynamicDocument);
+            var documentKind = GetDocumentKind(document);
             if (documentKind is not (DocumentKind.Drawing or DocumentKind.Fragment or DocumentKind.Specification))
             {
                 return Failure(filePath, documentKind, $"Неподдерживаемый тип документа ({(int)documentKind})");
             }
 
-            stamp = TryGetStamp(dynamicDocument, documentKind);
+            if (signaturePaths.Count > 0 && (kindFromPath != documentKind || documentKind == DocumentKind.Fragment))
+                return Failure(filePath, documentKind, "PNG-подписи доступны для CDW и PDF спецификаций SPW.");
+
+            stamp = TryGetStamp(document, documentKind, out var useSpecificationControlRow);
             if (stamp is null)
             {
                 return Failure(filePath, documentKind, "Штамп не найден в документе");
             }
 
-            var signaturePaths = stampValues.Where(pair => pair.Key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal))
-                .ToDictionary(pair => pair.Key[SignatureRaster.Prefix.Length..], pair => pair.Value, StringComparer.Ordinal);
-            if (signaturePaths.Count > 0 && documentKind != DocumentKind.Drawing)
-                return Failure(filePath, documentKind, "PNG-подписи поддерживаются только в CDW.");
-            var signatureSizes = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetSizePercent(stampValues, role), StringComparer.Ordinal);
-            var signatureOffsets = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetVerticalOffset(stampValues, role), StringComparer.Ordinal);
+            if (useSpecificationControlRow)
+            {
+                PrepareControlRow(stamp, stampValues);
+            }
+
+            Action<string>? signPdf = null;
+            if (signSpecification)
+            {
+                if (!useSpecificationControlRow)
+                    return Failure(filePath, documentKind, "Для PNG в PDF спецификации нужно стандартное оформление №17.");
+                signPdf = SpecificationPdfSignatures.Prepare(signaturePaths, stampValues, cell => IsOccupied(stamp, cell));
+            }
+
             var failedFields = new List<string>();
             var repeatedUpdates = new List<StampCellUpdate>();
             var dateHeightCells = new List<(string Name, int Cell)>();
             foreach (var (fieldName, rawValue) in stampValues)
             {
-                if (fieldName == SignatureRaster.ReplaceKey || SignatureRaster.IsSizeKey(fieldName) || SignatureRaster.IsOffsetKey(fieldName) || fieldName.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)) continue;
+                if (IsSignatureOption(fieldName)) continue;
                 var field = StampFieldCatalog.All.FirstOrDefault(item =>
                     string.Equals(item.Name, fieldName, StringComparison.Ordinal) ||
                     string.Equals(item.DateValueKey, fieldName, StringComparison.Ordinal));
@@ -106,6 +140,11 @@ public sealed class KompasComGateway : IKompasGateway
 
                 var isDate = string.Equals(field.DateValueKey, fieldName, StringComparison.Ordinal);
                 var cellNumber = isDate ? field.DateCellNumber : field.CellNumber;
+                if (useSpecificationControlRow && field == TechnicalControl)
+                {
+                    cellNumber = isDate ? SpecificationControlDateCell : SpecificationControlCell;
+                }
+
                 string value;
                 if (isDate)
                 {
@@ -182,8 +221,7 @@ public sealed class KompasComGateway : IKompasGateway
 
                         if (!stampFailed)
                         {
-                            dynamic dynamicAdditionalStamp = additionalStamp;
-                            dynamicAdditionalStamp.Update();
+                            ApplyStamp(additionalStamp);
                         }
                     }
                 }
@@ -197,32 +235,47 @@ public sealed class KompasComGateway : IKompasGateway
                     $"Не удалось обновить поля: {string.Join(", ", failedFields)}");
             }
 
-            dynamic dynamicStamp = stamp;
-            dynamicStamp.Update();
+            if (!pdfOnly) ApplyStamp(stamp);
             foreach (var date in dateHeightCells)
                 if (!TryApplyDateTextHeight(stamp, date.Cell, 2.5d))
                     return Failure(filePath, documentKind, $"Не подтверждена высота даты 2,5 мм: {date.Name}");
-            if (dateHeightCells.Count > 0) dynamicStamp.Update();
-            string? signatureMessage = signaturePaths.Count > 0 ? SignatureRaster.Insert(document, signaturePaths, signatureSizes, stampValues.TryGetValue(SignatureRaster.ReplaceKey, out var replace) && replace == "true", signatureOffsets) : null;
+            if (dateHeightCells.Count > 0) ApplyStamp(stamp);
+            string? signatureMessage = null;
+            if (signaturePaths.Count > 0 && documentKind == DocumentKind.Drawing)
+            {
+                var sizes = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetSizePercent(stampValues, role));
+                var offsets = signaturePaths.Keys.ToDictionary(role => role, role => SignatureRaster.GetVerticalOffset(stampValues, role));
+                signatureMessage = SignatureRaster.Insert(document, signaturePaths, sizes,
+                    stampValues.TryGetValue(SignatureRaster.ReplaceKey, out var replace) && replace == "true", offsets);
+            }
             ProcessingResult WithSignature(ProcessingResult result) => signatureMessage is null ? result : result with { Message = result.Message + "; " + signatureMessage };
-            dynamicDocument.Save();
+            if (!pdfOnly) dynamicDocument.Save();
 
             if (string.IsNullOrWhiteSpace(pdfOutputPath))
             {
                 return WithSignature(ProcessingResult.SuccessWithoutPdf(filePath, documentKind));
             }
 
+            PdfExportResult pdfResult;
             try
             {
-                var pdfResult = _pdfExporter.Export((object)application, document, filePath, documentKind, pdfOutputPath);
-                return pdfResult.Success
-                    ? WithSignature(ProcessingResult.SuccessWithPdf(filePath, documentKind, pdfOutputPath, pdfResult.Message))
-                    : WithSignature(ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, pdfResult.Message));
+                pdfResult = _pdfExporter.Export((object)application, document, filePath, documentKind, pdfOutputPath, signPdf);
             }
             catch (Exception exception)
             {
-                return WithSignature(ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, exception.Message));
+                pdfResult = PdfExportResult.Failed(exception.Message);
             }
+
+            if (pdfOnly)
+                return new ProcessingResult(filePath, documentKind, pdfResult.Success ? ProcessingOutcome.Success : ProcessingOutcome.Failed,
+                    pdfResult.Success ? $"Подписи в PDF ({signaturePaths.Count}), исходный SPW не изменён" : pdfResult.Message,
+                    pdfOutputPath, pdfResult.Success ? PdfExportStatus.Succeeded : PdfExportStatus.Failed, pdfResult.Message)
+                    { PdfOnly = true };
+
+            if (signSpecification && pdfResult.Success) signatureMessage = $"PNG только в PDF ({signaturePaths.Count})";
+            return pdfResult.Success
+                ? WithSignature(ProcessingResult.SuccessWithPdf(filePath, documentKind, pdfOutputPath, pdfResult.Message))
+                : WithSignature(ProcessingResult.PartialPdfFailure(filePath, documentKind, pdfOutputPath, pdfResult.Message));
         }
         catch (Exception exception)
         {
@@ -231,13 +284,23 @@ public sealed class KompasComGateway : IKompasGateway
         finally
         {
             CloseWithoutPrompt(document);
-            foreach (var additionalStamp in additionalStamps)
+            try
             {
-                ReleaseComObject(additionalStamp);
+                if (restoreSynchronization)
+                {
+                    ComDispatch.SetProperty(documents!, "DocumentSynchronize", true);
+                }
             }
-            ReleaseComObject(stamp);
-            ReleaseComObject(document);
-            ReleaseComObject(documents);
+            finally
+            {
+                foreach (var additionalStamp in additionalStamps)
+                {
+                    ReleaseComObject(additionalStamp);
+                }
+                ReleaseComObject(stamp);
+                ReleaseComObject(document);
+                ReleaseComObject(documents);
+            }
         }
     }
 
@@ -289,11 +352,22 @@ public sealed class KompasComGateway : IKompasGateway
         }
     }
 
-    private static object? TryGetStamp(dynamic document, DocumentKind documentKind)
+    private static object? TryGetStamp(object document, DocumentKind documentKind, out bool useSpecificationControlRow)
     {
+        useSpecificationControlRow = false;
+        if (documentKind == DocumentKind.Specification)
+        {
+            var layoutStamp = TryGetLayoutStamp(document, documentKind, out useSpecificationControlRow);
+            if (layoutStamp is not null)
+            {
+                return layoutStamp;
+            }
+        }
+
+        dynamic dynamicDocument = document;
         try
         {
-            object? stamp = document.GetStamp();
+            object? stamp = dynamicDocument.GetStamp();
             if (stamp is not null)
             {
                 return stamp;
@@ -304,32 +378,30 @@ public sealed class KompasComGateway : IKompasGateway
             // Fall through to API-specific alternatives.
         }
 
-        if (documentKind == DocumentKind.Specification)
+        if (documentKind != DocumentKind.Specification)
         {
-            object? description = null;
-            try
-            {
-                description = document.SpecificationDescription;
-                if (description is not null)
-                {
-                    dynamic dynamicDescription = description;
-                    object? stamp = dynamicDescription.Stamp;
-                    if (stamp is not null)
-                    {
-                        return stamp;
-                    }
-                }
-            }
-            catch
-            {
-                // Fall through to layout sheets.
-            }
-            finally
-            {
-                ReleaseComObject(description);
-            }
+            return TryGetLayoutStamp(document, documentKind, out _);
         }
 
+        object? description = null;
+        try
+        {
+            description = dynamicDocument.SpecificationDescription;
+            return description is null ? null : ((dynamic)description).Stamp;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            ReleaseComObject(description);
+        }
+    }
+
+    private static object? TryGetLayoutStamp(dynamic document, DocumentKind kind, out bool useSpecificationControlRow)
+    {
+        useSpecificationControlRow = false;
         object? sheets = null;
         object? sheet = null;
         try
@@ -338,7 +410,10 @@ public sealed class KompasComGateway : IKompasGateway
             dynamic dynamicSheets = sheets;
             sheet = dynamicSheets.Item(0);
             dynamic dynamicSheet = sheet;
-            return dynamicSheet.Stamp;
+            object? stamp = dynamicSheet.Stamp;
+            useSpecificationControlRow = stamp is not null &&
+                kind == DocumentKind.Specification && IsStandardSpecificationSheet(sheet);
+            return stamp;
         }
         catch
         {
@@ -348,6 +423,101 @@ public sealed class KompasComGateway : IKompasGateway
         {
             ReleaseComObject(sheet);
             ReleaseComObject(sheets);
+        }
+    }
+
+    private static bool IsStandardSpecificationSheet(dynamic sheet)
+    {
+        try
+        {
+            var library = Path.GetFileName((string)sheet.LayoutLibraryFileName);
+            return Convert.ToDouble(sheet.LayoutStyleNumber) == 17 &&
+                (string.Equals(library, "GRAPHIC.LYT", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(library, "GRAPHIC_2023.LYT", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            // Keep the original field mapping for unknown layouts.
+            return false;
+        }
+    }
+
+    // The standard specification has one editable role between "Пров." and "Н.контр.".
+    // Drawing cells 112/132 accept text here but are invisible in the printed form.
+    private static void PrepareControlRow(object stamp, IReadOnlyDictionary<string, string> values)
+    {
+        var hasName = values.TryGetValue(TechnicalControl.Name, out var name);
+        var hasDate = values.TryGetValue(TechnicalControl.DateValueKey, out var date);
+        if (!hasName && !hasDate && !values.ContainsKey(SignatureRaster.Prefix + TechnicalControl.Name))
+        {
+            return;
+        }
+
+        var role = ReadCell(stamp, WorkTypeCell);
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            var normalizedRole = role.Replace(" ", "").TrimEnd('.');
+            if (!normalizedRole.Equals(TechnicalControl.Name.TrimEnd('.'), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Строка техконтроля занята: «{role}». Штамп не сохранён.");
+            }
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ReadCell(stamp, SpecificationControlCell)) ||
+            !string.IsNullOrWhiteSpace(ReadCell(stamp, SpecificationControlDateCell)))
+        {
+            throw new InvalidOperationException("В строке без названия уже есть подпись или дата. Штамп не сохранён.");
+        }
+
+        if ((!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(date)) &&
+            !TryWriteCell(stamp, WorkTypeCell, TechnicalControl.Name, alignLeft: true))
+        {
+            throw new InvalidOperationException("Не удалось заполнить название строки техконтроля");
+        }
+    }
+
+    private static string ReadCell(dynamic stamp, int cellNumber)
+    {
+        object text = stamp.Text(cellNumber);
+        try
+        {
+            return ((dynamic)text).Str;
+        }
+        finally
+        {
+            ReleaseComObject(text);
+        }
+    }
+
+    private static bool IsSignatureOption(string key) =>
+        key == SignatureRaster.ReplaceKey || SignatureRaster.IsSizeKey(key) || SignatureRaster.IsOffsetKey(key) ||
+        key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal);
+
+    private static bool IsOccupied(dynamic stamp, int cell)
+    {
+        object text = stamp.Text(cell);
+        object? line = null;
+        try
+        {
+            dynamic value = text;
+            if (!string.IsNullOrWhiteSpace((string)value.Str) || value.Count > 1) return true;
+            if (value.Count == 0) return false;
+            line = value.TextLine(0);
+            return ((dynamic)line).TextLineType != 1; // ksTLText
+        }
+        finally
+        {
+            ReleaseComObject(line);
+            ReleaseComObject(text);
+        }
+    }
+
+    private static void ApplyStamp(object stamp)
+    {
+        if (ComDispatch.InvokeMethod(stamp, "Update") is false)
+        {
+            throw new InvalidOperationException("КОМПАС не применил изменения штампа");
         }
     }
 
@@ -448,7 +618,6 @@ public sealed class KompasComGateway : IKompasGateway
             return false;
         }
     }
-
 
     private static bool TryApplyDateTextHeight(object stamp, int cellNumber, double height)
     {

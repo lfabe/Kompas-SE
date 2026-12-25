@@ -14,5 +14,5 @@ public sealed record ProcessingSummary(
         results.Count(x => x.StampUpdated),
         results.Count(x => x.PdfCreated),
         results.Count(x => x.PdfStatus == PdfExportStatus.Failed),
-        results.Count(x => x.Outcome == ProcessingOutcome.Failed));
+        results.Count(x => !x.PdfOnly && x.Outcome == ProcessingOutcome.Failed));
 }

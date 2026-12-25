@@ -6,6 +6,9 @@ internal sealed class KompasApplicationSession : IDisposable
 {
     public const string ProgId = "KOMPAS.Application.5";
 
+    // ksHideMessageYes (1) silently accepts rebuilds and changes to linked documents.
+    private const int KsHideMessageNo = 2;
+
     private readonly object _api5;
     private readonly bool _ownsApplication;
     private readonly int _previousHideMessage;
@@ -48,7 +51,11 @@ internal sealed class KompasApplicationSession : IDisposable
                 ?? throw new InvalidOperationException("КОМПАС не предоставил интерфейс API7.");
             previousHideMessage = Convert.ToInt32(ComDispatch.GetProperty(api7, "HideMessage"));
             messageStateRead = true;
-            ComDispatch.SetProperty(api7, "HideMessage", 1);
+            ComDispatch.SetProperty(api7, "HideMessage", KsHideMessageNo);
+            if (Convert.ToInt32(ComDispatch.GetProperty(api7, "HideMessage")) != KsHideMessageNo)
+            {
+                throw new InvalidOperationException("КОМПАС не включил режим без перестроения документов.");
+            }
 
             return new(api5, api7, ownsApplication, previousHideMessage);
         }

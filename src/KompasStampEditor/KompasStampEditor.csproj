@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AssemblyName>KompasStampEditor</AssemblyName>
     <RootNamespace>KompasStampEditor</RootNamespace>
-    <Version>2.3.5</Version>
+    <Version>2.4.0</Version>
     <Product>KompasStampEditor</Product>
     <Description>Массовое изменение штампов документов КОМПАС-3D</Description>
     <Authors>KompasStampEditor contributors</Authors>

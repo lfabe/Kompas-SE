@@ -499,12 +499,19 @@ public partial class MainWindow : Window
         {
             if (values.Keys.Any(key => key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)))
             {
-                if (files.Any(path => DocumentKindExtensions.FromPath(path) != DocumentKind.Drawing))
-                { ShowWarning("PNG-подписи поддерживаются только в CDW. Исключите SPW и FRW из пакета."); return; }
-                var replaceExisting = ReplaceSignaturesCheckBox.IsChecked == true;
+                var kinds = files.Select(DocumentKindExtensions.FromPath).ToHashSet();
+                if (kinds.Any(kind => kind is not (DocumentKind.Drawing or DocumentKind.Specification)))
+                { ShowWarning("PNG-подписи недоступны для FRW. Исключите фрагменты из пакета."); return; }
+                var hasSpecs = kinds.Contains(DocumentKind.Specification);
+                if (hasSpecs && ExportPdfCheckBox.IsChecked != true)
+                { ShowWarning("Подписи для SPW добавляются только в PDF. Включите экспорт PDF или снимите выбор PNG."); return; }
+                var hasDrawings = kinds.Contains(DocumentKind.Drawing);
+                var target = (hasDrawings ? "Чертежи CDW — PNG в самом документе, первый лист №1, последующие №2.\n" : "") +
+                    (hasSpecs ? "Спецификации SPW — PNG только в PDF, первый лист А4 с оформлением №17. Выбранные текстовые поля сохранятся в SPW. Занятые графы подписи не заменяются.\n" : "");
+                var replaceExisting = hasDrawings && ReplaceSignaturesCheckBox.IsChecked == true;
                 if (replaceExisting) values[SignatureRaster.ReplaceKey] = "true";
-                var replacementWarning = replaceExisting
-                    ? "\nВ выбранных графах будут заменены однозначно распознанные встроенные растры. Старые PNG не содержат надёжной метки подписанта. Убедитесь, что это подписи, а не другие изображения, и что замена разрешена.\n"
+                var replacementWarning = !hasDrawings ? "" : replaceExisting
+                    ? "\nВ выбранных графах CDW будут заменены однозначно распознанные встроенные растры. Старые PNG не содержат надёжной метки подписанта. Убедитесь, что это подписи, а не другие изображения, и что замена разрешена.\n"
                     : "\nЗанятые графы будут пропущены.\n";
                 var signatureEntries = values.Where(pair => pair.Key.StartsWith(SignatureRaster.Prefix, StringComparison.Ordinal)).ToArray();
                 var roles = string.Join("\n", signatureEntries.Select(pair => $"{pair.Key}: {Fields.First(field => field.Definition.Name == pair.Key[SignatureRaster.Prefix.Length..]).SignatureLabel} ({SignatureRaster.GetSizePercent(values, pair.Key[SignatureRaster.Prefix.Length..])}%; Y={SignatureRaster.GetVerticalOffset(values, pair.Key[SignatureRaster.Prefix.Length..]):+0.0;-0.0;0.0} мм)"));
@@ -512,7 +519,7 @@ public partial class MainWindow : Window
                     ? "\nПодпись изменения размещается в первой строке таблицы изменений первого листа. На последующих листах PNG не проставляется.\n" : string.Empty;
                 var sizeWarning = signatureEntries.Any(pair => SignatureRaster.GetSizePercent(values, pair.Key[SignatureRaster.Prefix.Length..]) > 100)
                     ? "\nРазмер свыше 100% может перекрывать соседние графы и подписи. Проверьте предпросмотр.\n" : string.Empty;
-                if (MessageBox.Show(this, $"Подписи будут вставлены в выбранные CDW. Поддерживаются оформление №1 первого листа, №2 последующих; A0–A4 и кратные форматы. Перед обработкой рабочих документов рекомендуется создать резервные копии.\nФайлов: {files.Count}\n{roles}\n{sizeWarning}{revisionWarning}{replacementWarning}\nПодтверждаете право использовать эти изображения в каждом выбранном документе?", "Вставка PNG", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                if (MessageBox.Show(this, $"{target}Перед обработкой рабочих документов рекомендуется создать резервные копии.\nФайлов: {files.Count}\n{roles}\n{sizeWarning}{revisionWarning}{replacementWarning}\nПодтверждаете право использовать эти изображения в каждом выбранном документе?", "Вставка PNG", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             }
             if (files.Count > _settings.MaxFilesLimit &&
                 MessageBox.Show(
@@ -570,21 +577,22 @@ public partial class MainWindow : Window
             var processingService = new DocumentProcessingService(new KompasComGatewayFactory(hideOuterFrame));
             var results = await processingService.ProcessAsync(items, values, progress);
             var summary = ProcessingSummary.From(results);
+            var stampTotal = results.Count(result => !result.PdfOnly);
 
             AppendResult("--------------------------------------------------");
             AppendResult($"Обработка завершена. Всего: {summary.Total}");
-            AppendResult($"  - Штампы обновлены: {summary.StampsUpdated}/{summary.Total}");
+            AppendResult($"  - Штампы обновлены: {summary.StampsUpdated}/{stampTotal}");
             if (pdfFolder is not null)
             {
-                AppendResult($"  - PDF созданы: {summary.PdfsCreated}/{summary.StampsUpdated}");
+                AppendResult($"  - PDF созданы: {summary.PdfsCreated}/{summary.Total}");
                 AppendResult($"  - Ошибки PDF: {summary.PdfFailures}");
             }
             AppendResult($"  - Ошибки изменения штампа: {summary.StampFailures}");
 
             var summaryText = $"Обработка завершена.\n" +
-                $"Штампы обновлены: {summary.StampsUpdated} из {summary.Total}.\n" +
+                $"Штампы обновлены: {summary.StampsUpdated} из {stampTotal}.\n" +
                 (pdfFolder is not null
-                    ? $"PDF созданы: {summary.PdfsCreated} из {summary.StampsUpdated}.\nОшибки PDF: {summary.PdfFailures}.\n"
+                    ? $"PDF созданы: {summary.PdfsCreated} из {summary.Total}.\nОшибки PDF: {summary.PdfFailures}.\n"
                     : string.Empty) +
                 $"Ошибки изменения штампа: {summary.StampFailures}.";
 
@@ -594,7 +602,7 @@ public partial class MainWindow : Window
 
             SetStatus(
                 summary.StampFailures == 0 && summary.PdfFailures == 0 ? "✓" : "!",
-                $"Обработка завершена · {summary.StampsUpdated} из {summary.Total}",
+                $"Обработка завершена · успешно {results.Count(r => r.Success)} из {summary.Total}",
                 summary.StampFailures == 0 && summary.PdfFailures == 0
                     ? (Brush)FindResource("ReadyBrush")
                     : (Brush)FindResource("WarningBrush"));

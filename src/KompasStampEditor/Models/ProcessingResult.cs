@@ -11,7 +11,8 @@ public sealed record ProcessingResult(
     PdfExportStatus PdfStatus = PdfExportStatus.NotRequested,
     string? PdfMessage = null)
 {
-    public bool StampUpdated => Outcome is ProcessingOutcome.Success or ProcessingOutcome.PartialSuccess;
+    public bool PdfOnly { get; init; }
+    public bool StampUpdated => !PdfOnly && Outcome is ProcessingOutcome.Success or ProcessingOutcome.PartialSuccess;
     public bool PdfCreated => PdfStatus == PdfExportStatus.Succeeded;
     public bool Success => Outcome == ProcessingOutcome.Success;
 

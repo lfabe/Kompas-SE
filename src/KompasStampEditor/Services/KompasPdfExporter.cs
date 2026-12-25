@@ -13,7 +13,8 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         object document,
         string sourceFilePath,
         DocumentKind kind,
-        string outputPath)
+        string outputPath,
+        Action<string>? finishPdf = null)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(document);
@@ -25,15 +26,18 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
 
         return _publisher.Publish(outputPath, temporaryPath =>
         {
-            var converterResult = TryExportWithConverter(application, sourceFilePath, temporaryPath, hideOuterFrame, kind != DocumentKind.Drawing);
+            // Never sign the active document as a fallback for a failed file conversion.
+            var converterResult = TryExportWithConverter(application, sourceFilePath, temporaryPath,
+                hideOuterFrame || finishPdf is not null, kind != DocumentKind.Drawing && finishPdf is null);
             if (converterResult.Success)
             {
+                finishPdf?.Invoke(temporaryPath);
                 if (!hideOuterFrame) return converterResult;
                 var count = PdfOuterFrame.RemoveFromFile(temporaryPath);
                 return PdfExportResult.Succeeded($"{converterResult.Message}; внешняя рамка удалена: {count} лист(ов), без смещения");
             }
             // Never silently fall back to a differently configured PDF when hiding a frame.
-            if (hideOuterFrame || kind == DocumentKind.Drawing) return converterResult;
+            if (hideOuterFrame || kind == DocumentKind.Drawing || finishPdf is not null) return converterResult;
 
             var saveAsResult = TryExportWithSaveAs(document, temporaryPath);
             if (saveAsResult.Success)
@@ -50,7 +54,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
         object application,
         string sourceFilePath,
         string temporaryPath,
-        bool hideOuterFrame, bool allowActiveFallback)
+        bool requireExactSheet, bool allowActiveFallback)
     {
         object? converter = null;
         object? parameters = null;
@@ -103,7 +107,7 @@ public sealed class KompasPdfExporter(PdfFilePublisher publisher, bool hideOuter
                 // Proceed with default parameters if ConverterParameters fails
             }
 
-            if (hideOuterFrame)
+            if (requireExactSheet)
             {
                 if (parameters is null || !colorConfigured)
                     return PdfExportResult.Failed("PDF: режим цвета не подтверждён.");

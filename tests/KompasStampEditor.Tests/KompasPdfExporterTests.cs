@@ -1,5 +1,8 @@
 using System.IO;
 using System.Text;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using PdfSharp.Pdf.IO;
 using KompasStampEditor.Models;
 using KompasStampEditor.Services;
 using Xunit;
@@ -31,6 +34,59 @@ public sealed class KompasPdfExporterTests : IDisposable
         {
             // Ignore test cleanup errors
         }
+    }
+
+    [Fact]
+    public void SpecificationPngOnly_DrawsImageInPdfWithoutSavingSource()
+    {
+        var (document, result) = ExportSpecification("KompasV24_A4_Color.pdf");
+        Assert.True(result.Success, result.Message);
+        Assert.True(result.PdfCreated);
+        Assert.False(result.StampUpdated);
+        Assert.False(document.Saved);
+        Assert.False(document.Stamp.Updated);
+        Assert.Empty(document.Stamp.Values);
+        Assert.Equal(0, document.CloseMode);
+
+        using var pdf = PdfReader.Open(_outputPath, PdfDocumentOpenMode.Modify);
+        var contents = pdf.Pages[0].Contents;
+        Assert.True(contents.Elements.Count > 1);
+        var overlay = string.Empty;
+        foreach (var content in contents) overlay = Encoding.ASCII.GetString(content.Stream.UnfilteredValue);
+        Assert.Contains(" Do", overlay);
+    }
+
+    [Fact]
+    public void SpecificationPngOnly_RejectsWrongPageSizeAndPreservesPreviousPdf()
+    {
+        File.WriteAllText(_outputPath, "previous");
+        var (document, result) = ExportSpecification("KompasV24_A3H.pdf");
+        Assert.False(result.Success);
+        Assert.Contains("A4", result.Message);
+        Assert.Equal(PdfExportStatus.Failed, result.PdfStatus);
+        Assert.False(document.Saved);
+        Assert.Equal("previous", File.ReadAllText(_outputPath));
+    }
+
+    private (FakeKompasDocument Document, ProcessingResult Result) ExportSpecification(string fixture)
+    {
+        var png = Path.Combine(_testDirectory, "marker.png");
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(2, 1, 96, 96, PixelFormats.Rgb24,
+            null, new byte[] { 0, 0, 255, 0, 0, 255 }, 6)));
+        using (var stream = File.Create(png)) encoder.Save(stream);
+
+        var document = new FakeKompasDocument { DocumentType = 3, ReadOnly = true };
+        document.LayoutSheets.Item(0).LayoutLibraryFileName = "GRAPHIC_2023.LYT";
+        var application = new FakeKompasApplication(document)
+        {
+            Converter = new FakePdfConverter { Fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture) },
+        };
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(application)), new StubComActivator(null));
+        var result = gateway.UpdateStamp(@"D:\spec.spw",
+            new Dictionary<string, string> { ["PNG: Разработал"] = png }, _outputPath);
+        return (document, result);
     }
 
     [Fact]
@@ -90,6 +146,7 @@ public sealed class FakePdfApplication(FakePdfConverter? converter)
 
 public sealed class FakePdfConverter
 {
+    public string? Fixture { get; init; }
     public int PdfCommand { get; set; } = 42;
 
     public int ConvertCommand { get; private set; }
@@ -119,13 +176,16 @@ public sealed class FakePdfConverter
         ShowParameters = showParam;
         ColorAtConvert = Parameters.ColorType;
         GrayAtConvert = Parameters.GrayScale;
-        File.WriteAllBytes(outputFile, Encoding.ASCII.GetBytes("%PDF-1.7\nSample content"));
+        if (Fixture is null) File.WriteAllBytes(outputFile, Encoding.ASCII.GetBytes("%PDF-1.7\nSample content"));
+        else File.Copy(Fixture, outputFile);
         return 1;
     }
 }
 
 public sealed class FakePdfParameters
 {
+    public int FilterFlags { get; set; }
+    public bool CutByFormat { get; set; }
     public bool AllPages { get; set; }
 
     public bool SingleFile { get; set; }

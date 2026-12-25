@@ -9,5 +9,6 @@ public interface IPdfExporter
         object document,
         string sourceFilePath,
         DocumentKind kind,
-        string outputPath);
+        string outputPath,
+        Action<string>? finishPdf = null);
 }

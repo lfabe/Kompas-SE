@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.ExceptionServices;
@@ -29,7 +30,11 @@ public sealed class KompasFormatIntegrationTests
         Exception? failure = null;
         var worker = new Thread(() =>
         {
-            try { Run(root, marker); }
+            try
+            {
+                using var kompas = new TestApplication();
+                Run(root, marker, kompas);
+            }
             catch (Exception ex) { failure = ex; }
         });
         worker.SetApartmentState(ApartmentState.STA);
@@ -37,7 +42,7 @@ public sealed class KompasFormatIntegrationTests
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void Run(string root, string marker)
+    private static void Run(string root, string marker, TestApplication kompas)
     {
         var input = Path.Combine(root, "LiveInput"); var output = Path.Combine(root, "LivePDF");
         Directory.CreateDirectory(input); Directory.CreateDirectory(output);
@@ -59,7 +64,7 @@ public sealed class KompasFormatIntegrationTests
             var noFrame = Path.Combine(output, name + "_noframe.pdf");
             try
             {
-                Create(cdw, c.Format, c.Vertical, c.Multiple, c.Multi);
+                Create(kompas.Api(), cdw, c.Format, c.Vertical, c.Multiple, c.Multi);
                 var values = new Dictionary<string, string>();
                 foreach (var role in Roles) { values[StampFieldCatalog.Get(role).DateValueKey] = "16.12.26"; values[SignatureRaster.Prefix + role] = marker; }
                 // Exercise independent sizes and overlapping adjacent selected cells at 300%.
@@ -74,10 +79,10 @@ public sealed class KompasFormatIntegrationTests
                 double[] offsets = c.Format == 4 && c.Multiple == 3 ? [1.2, -1.7, 0, 2, -2, 0.8] : new double[Roles.Length];
                 for (var i = 0; i < Roles.Length; i++) values[SignatureRaster.OffsetKeyFor(Roles[i])] = offsets[i].ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
                 ProcessingResult result;
-                using (var gateway = new KompasComGatewayFactory().Create()) result = gateway.UpdateStamp(cdw, values, baseline);
+                using (var gateway = kompas.CreateGateway()) result = gateway.UpdateStamp(cdw, values, baseline);
                 Require(result.StampUpdated, result.Message);
                 var (width, height) = Dimensions(c.Format, c.Vertical, c.Multiple);
-                VerifyCdw(cdw, marker, width, c.Multi, percentages, offsets);
+                VerifyCdw(kompas.Api(), cdw, marker, width, c.Multi, percentages, offsets);
                 if (c.Format == 0 && c.Multiple == 3 && !result.PdfCreated)
                 {
                     Require(!File.Exists(baseline), "Failed export published a PDF");
@@ -85,10 +90,10 @@ public sealed class KompasFormatIntegrationTests
                     passed++; continue;
                 }
                 Require(result.Success && result.PdfCreated, result.PdfMessage ?? result.Message);
-                using (var gateway = new KompasComGatewayFactory(true).Create()) result = gateway.UpdateStamp(cdw, values, noFrame);
+                using (var gateway = kompas.CreateGateway(hideOuterFrame: true)) result = gateway.UpdateStamp(cdw, values, noFrame);
                 Require(result.Success && result.PdfCreated, result.PdfMessage ?? result.Message);
                 Require(result.Message.Contains("занято 6", StringComparison.Ordinal), "Repeat insertion did not skip all six occupied cells");
-                VerifyCdw(cdw, marker, width, c.Multi, percentages, offsets);
+                VerifyCdw(kompas.Api(), cdw, marker, width, c.Multi, percentages, offsets);
                 VerifyPdf(baseline, noFrame, width, height, c.Multi);
                 if ((c.Format == 2 && c.Multiple == 4) || (c.Format == 4 && c.Multiple == 3))
                 {
@@ -98,15 +103,15 @@ public sealed class KompasFormatIntegrationTests
                         [SignatureRaster.OffsetKeyFor(Roles[0])] = "-1.3",
                         [SignatureRaster.ReplaceKey] = "true"
                     };
-                    using (var gateway = new KompasComGatewayFactory().Create()) result = gateway.UpdateStamp(cdw, replaceValues);
+                    using (var gateway = kompas.CreateGateway()) result = gateway.UpdateStamp(cdw, replaceValues);
                     Require(result.Success && result.Message.Contains("заменено 1", StringComparison.Ordinal), "Replacement failed: " + result.Message);
                     percentages[0] = 151;
                     offsets[0] = -1.3;
-                    VerifyReplacementCdw(cdw, marker, width, c.Multi, percentages, offsets, root);
+                    VerifyReplacementCdw(kompas.Api(), cdw, marker, width, c.Multi, percentages, offsets, root);
                     // Repeating the replacement must not create duplicates or change neighbours.
-                    using (var gateway = new KompasComGatewayFactory().Create()) result = gateway.UpdateStamp(cdw, replaceValues);
+                    using (var gateway = kompas.CreateGateway()) result = gateway.UpdateStamp(cdw, replaceValues);
                     Require(result.Success && result.Message.Contains("заменено 1", StringComparison.Ordinal), "Repeat replacement failed: " + result.Message);
-                    VerifyReplacementCdw(cdw, marker, width, c.Multi, percentages, offsets, root);
+                    VerifyReplacementCdw(kompas.Api(), cdw, marker, width, c.Multi, percentages, offsets, root);
                     Log(root, $"REPLACE_PASS {name}: one raster replaced, 6 total, neighbours unchanged");
                     var revisionReplacement = new Dictionary<string, string> {
                         [SignatureRaster.Prefix + "Изм."] = Path.Combine(root, "replacement.png"),
@@ -114,11 +119,11 @@ public sealed class KompasFormatIntegrationTests
                         [SignatureRaster.OffsetKeyFor("Изм.")] = "2.0",
                         [SignatureRaster.ReplaceKey] = "true"
                     };
-                    using (var gateway = new KompasComGatewayFactory().Create()) result = gateway.UpdateStamp(cdw, revisionReplacement);
+                    using (var gateway = kompas.CreateGateway()) result = gateway.UpdateStamp(cdw, revisionReplacement);
                     Require(result.Success && result.Message.Contains("заменено 1", StringComparison.Ordinal), "Revision replacement failed: " + result.Message);
                     percentages[5] = 300;
                     offsets[5] = 2;
-                    VerifyReplacementCdw(cdw, marker, width, c.Multi, percentages, offsets, root);
+                    VerifyReplacementCdw(kompas.Api(), cdw, marker, width, c.Multi, percentages, offsets, root);
                     Log(root, $"REVISION_REPLACE_PASS {name}: revision PNG replaced, other rows and text unchanged");
                 }
                 Log(root, $"PASS {name}: 6 embedded PNGs ({string.Join("/", percentages)}% cell fit), 2.5 mm dates, repeat safe, page geometry and frame removal verified");
@@ -137,11 +142,34 @@ public sealed class KompasFormatIntegrationTests
         return vertical ? (b, a) : (a, b);
     }
 
-    private static object Api()
+    // Keep the synthetic documents and every gateway in the same private COM process.
+    // Never borrow the user's active KOMPAS for release validation.
+    private sealed class TestApplication : IActiveObjectResolver, IDisposable
     {
-        var api5 = new RotActiveObjectResolver().TryGet("KOMPAS.Application.5") ?? new ProgIdComActivator().Create("KOMPAS.Application.5");
-        return ComDispatch.InvokeMethod(api5, "ksGetApplication7") ?? throw new InvalidOperationException("No API7");
+        private readonly object _api5;
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(nint handle, out int processId);
+
+        public TestApplication()
+        {
+            var running = Process.GetProcessesByName("KOMPAS").Select(p => p.Id).ToHashSet();
+            _api5 = new ProgIdComActivator().Create(KompasApplicationSession.ProgId);
+            var handle = Convert.ToInt64(Get(Api(), "MainWindowHandle"));
+            GetWindowThreadProcessId((nint)handle, out var pid);
+            Require(pid != 0 && !running.Contains(pid), "Expected a separate KOMPAS process");
+        }
+
+        public object Api() => Call(_api5, "ksGetApplication7");
+        public object TryGet(string progId) => this;
+        public object ksGetApplication7() => Api();
+
+        public KompasComGateway CreateGateway(bool hideOuterFrame = false) =>
+            new(this, new ProgIdComActivator(), new KompasPdfExporter(new PdfFilePublisher(), hideOuterFrame));
+
+        public void Dispose() => ComDispatch.InvokeMethod(_api5, "Quit");
     }
+
     private static object Get(object o, string n) => ComDispatch.GetProperty(o, n) ?? throw new InvalidOperationException(n);
     private static object At(object o, string n, int index) => o.GetType().InvokeMember(n, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase | BindingFlags.OptionalParamBinding | BindingFlags.GetProperty, null, o, [index]) ?? throw new InvalidOperationException(n);
     private static object Call(object o, string n, params object?[] args) => ComDispatch.InvokeMethod(o, n, args) ?? throw new InvalidOperationException(n);
@@ -153,10 +181,10 @@ public sealed class KompasFormatIntegrationTests
         ComDispatch.SetProperty(format, "Format", f); ComDispatch.SetProperty(format, "FormatMultiplicity", m); ComDispatch.SetProperty(format, "VerticalOrientation", vertical);
         Require(Convert.ToBoolean(Call(sheet, "Update")), "Sheet update failed");
     }
-    private static void Create(string path, int f, bool vertical, int m, bool multi)
+    private static void Create(object application, string path, int f, bool vertical, int m, bool multi)
     {
         Require(!File.Exists(path), "Refusing to overwrite fixture");
-        var docs = Get(Api(), "Documents"); var doc = Call(docs, "Add", 1, true);
+        var docs = Get(application, "Documents"); var doc = Call(docs, "Add", 1, false);
         try
         {
             var sheets = Get(doc, "LayoutSheets"); var first = At(sheets, "Item", 0);
@@ -176,19 +204,19 @@ public sealed class KompasFormatIntegrationTests
         }
         finally { ComDispatch.InvokeMethod(doc, "Close", 0); }
     }
-    private static void VerifyReplacementCdw(string path, string marker, double width, bool multi, int[] percentages, double[] offsets, string root)
+    private static void VerifyReplacementCdw(object application, string path, string marker, double width, bool multi, int[] percentages, double[] offsets, string root)
     {
         var replacement = Path.Combine(root, "replacement.png");
         File.Move(replacement, replacement + ".hidden");
-        try { VerifyCdw(path, marker, width, multi, percentages, offsets); }
+        try { VerifyCdw(application, path, marker, width, multi, percentages, offsets); }
         finally { File.Move(replacement + ".hidden", replacement); }
     }
-    private static void VerifyCdw(string path, string marker, double width, bool multi, int[] percentages, double[] offsets)
+    private static void VerifyCdw(object application, string path, string marker, double width, bool multi, int[] percentages, double[] offsets)
     {
         File.Move(marker, marker + ".hidden");
         try
         {
-            var doc = Call(Get(Api(), "Documents"), "Open", path, true, false);
+            var doc = Call(Get(application, "Documents"), "Open", path, false, false);
             try
             {
                 var sheets = Get(doc, "LayoutSheets"); Require(Convert.ToInt32(Get(sheets, "Count")) == (multi ? 2 : 1), "CDW sheet count");

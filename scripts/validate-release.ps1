@@ -60,7 +60,7 @@ try {
     $exe = Join-Path $root 'artifacts\publish\KompasStampEditor.exe'
     if (-not (Test-Path -LiteralPath $exe)) { throw 'Published executable missing' }
     $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
-    if ($version -notmatch '^2\.3\.5(?:\+.*)?$') { throw "Unexpected release version: $version" }
+    if ($version -notmatch '^2\.4\.0(?:\+.*)?$') { throw "Unexpected release version: $version" }
     Write-Host "RELEASE_VALIDATED $exe version=$version"
 } finally {
     if ($null -eq $oldIntegrationDir) { Remove-Item Env:STAMPEDITOR_INTEGRATION_DIR -ErrorAction SilentlyContinue }

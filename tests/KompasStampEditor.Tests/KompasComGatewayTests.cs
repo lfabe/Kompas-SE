@@ -199,6 +199,121 @@ public sealed class KompasComGatewayTests
     }
 
     [Fact]
+    public void UpdateStamp_WritesVisibleSpecificationSignaturesWithoutSynchronizingLinkedDocuments()
+    {
+        var document = new FakeKompasDocument(layoutSheetCount: 2) { DocumentType = 3 };
+        document.LayoutSheets.Item(0).LayoutLibraryFileName = @"D:\Sys\GRAPHIC_2023.LYT";
+        var api7 = new FakeKompasApplication(document) { HideMessage = 1 };
+        var exporter = new FakePdfExporter(null, PdfExportResult.Succeeded());
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(api7)), new StubComActivator(null), exporter);
+
+        var result = gateway.UpdateStamp(@"D:\specification.SPW", new Dictionary<string, string>
+        {
+            ["Разработал"] = "Иванов",
+            ["Т.контр."] = "Ткачёв",
+            ["Т.контр. (дата)"] = "03.03.2026",
+            ["Изм."] = "2",
+        }, @"D:\specification.pdf");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, api7.Documents.HideMessageAtOpen);
+        Assert.False(api7.Documents.SynchronizeAtOpen);
+        Assert.False(exporter.SynchronizeAtExport);
+        Assert.True(api7.Documents.DocumentSynchronize);
+        Assert.Equal("Иванов", document.Stamp.Values[110]);
+        Assert.Equal("Т.контр.", document.Stamp.Values[10]);
+        Assert.Equal("Ткачёв", document.Stamp.Values[113]);
+        Assert.Equal(0, document.Stamp.Alignments[113]);
+        Assert.Equal("03.03.26", document.Stamp.Values[133]);
+        Assert.DoesNotContain(112, document.Stamp.Values.Keys);
+        Assert.DoesNotContain(132, document.Stamp.Values.Keys);
+        Assert.Equal("2", document.Stamp.Values[140]);
+        Assert.Equal(new Dictionary<int, string> { [140] = "2" }, document.LayoutSheets.Item(1).Stamp.Values);
+        Assert.True(document.Saved);
+    }
+
+    [Fact]
+    public void UpdateStamp_ClearsOnlySelectedSpecificationDateAndKeepsSyncDisabled()
+    {
+        var document = new FakeKompasDocument { DocumentType = 3 };
+        document.LayoutSheets.Item(0).LayoutLibraryFileName = "graphic.lyt";
+        document.Stamp.Values[10] = "Т. контр.";
+        document.Stamp.Values[113] = "Смирнов";
+        document.Stamp.Values[133] = "01.01.26";
+        var api7 = new FakeKompasApplication(document);
+        api7.Documents.DocumentSynchronize = false;
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(api7)), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(@"D:\spec.spw",
+            new Dictionary<string, string> { ["Т.контр. (дата)"] = "" });
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Т. контр.", document.Stamp.Values[10]);
+        Assert.Equal("Смирнов", document.Stamp.Values[113]);
+        Assert.Equal("", document.Stamp.Values[133]);
+        Assert.False(api7.Documents.DocumentSynchronize);
+    }
+
+    [Theory]
+    [InlineData("Соглас.")]
+    [InlineData("")]
+    public void UpdateStamp_DoesNotReplaceAnotherSpecificationSignature(string role)
+    {
+        var document = new FakeKompasDocument { DocumentType = 3 };
+        document.LayoutSheets.Item(0).LayoutLibraryFileName = "GRAPHIC.LYT";
+        document.Stamp.Values[10] = role;
+        document.Stamp.Values[113] = "Сидоров";
+        var api7 = new FakeKompasApplication(document);
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(api7)), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(@"D:\spec.spw", new Dictionary<string, string> { ["Т.контр."] = "Иванов" });
+
+        Assert.False(result.Success);
+        Assert.Equal("Сидоров", document.Stamp.Values[113]);
+        Assert.Equal(role, document.Stamp.Values[10]);
+        Assert.False(document.Saved);
+        Assert.Equal(0, document.CloseMode);
+        Assert.True(api7.Documents.DocumentSynchronize);
+    }
+
+    [Fact]
+    public void UpdateStamp_DoesNotOpenSpecificationWhenSynchronizationCannotBeDisabled()
+    {
+        var api7 = new FakeKompasApplication(new FakeKompasDocument { DocumentType = 3 });
+        api7.Documents.ForceSynchronization = true;
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(api7)), new StubComActivator(null));
+
+        var result = gateway.UpdateStamp(@"D:\spec.spw", new Dictionary<string, string> { ["Проверил"] = "Петров" });
+
+        Assert.False(result.Success);
+        Assert.Contains("синхронизацию", result.Message);
+        Assert.Null(api7.Documents.SynchronizeAtOpen);
+    }
+
+    [Fact]
+    public void UpdateStamp_DoesNotSaveOrExportWhenKompasRejectsSheetUpdate()
+    {
+        var calls = new List<string>();
+        var document = new FakeKompasDocument(calls, layoutSheetCount: 2) { DocumentType = 3 };
+        document.LayoutSheets.Item(1).Stamp.AcceptUpdate = false;
+        var api7 = new FakeKompasApplication(document);
+        using var gateway = new KompasComGateway(
+            new StubActiveObjectResolver(new FakeKompasApi5(api7)), new StubComActivator(null),
+            new FakePdfExporter(calls, PdfExportResult.Succeeded()));
+
+        var result = gateway.UpdateStamp(@"D:\spec.spw",
+            new Dictionary<string, string> { ["Изм."] = "3" }, @"D:\spec.pdf");
+
+        Assert.False(result.Success);
+        Assert.Equal(["Close"], calls);
+        Assert.True(api7.Documents.DocumentSynchronize);
+    }
+
+    [Fact]
     public void UpdateStamp_LeftAlignsConfiguredFieldsInSpecification()
     {
         var document = new FakeKompasDocument { DocumentType = 3 };
@@ -305,7 +420,7 @@ public sealed class KompasComGatewayTests
     [Fact]
     public void Session_ReusesRunningApplicationSuppressesMessagesAndRestoresState()
     {
-        var api7 = new FakeKompasApplication(new FakeKompasDocument()) { HideMessage = 4 };
+        var api7 = new FakeKompasApplication(new FakeKompasDocument { DocumentType = 1 }) { HideMessage = 4 };
         var api5 = new FakeKompasApi5(api7);
         var resolver = new StubActiveObjectResolver(api5);
         var activator = new StubComActivator(null);
@@ -313,7 +428,8 @@ public sealed class KompasComGatewayTests
 
         gateway.UpdateStamp(@"D:\drawing.cdw", new Dictionary<string, string> { ["Литера"] = "А" });
 
-        Assert.Equal(1, api7.HideMessage);
+        Assert.Equal(2, api7.Documents.HideMessageAtOpen);
+        Assert.Equal(2, api7.HideMessage);
         Assert.False(api7.Visible);
         gateway.Dispose();
         Assert.Equal(4, api7.HideMessage);
@@ -332,7 +448,7 @@ public sealed class KompasComGatewayTests
             new StubComActivator(api5));
 
         gateway.UpdateStamp(@"D:\drawing.cdw", new Dictionary<string, string> { ["Литера"] = "А" });
-        Assert.Equal(1, api7.HideMessage);
+        Assert.Equal(2, api7.HideMessage);
 
         gateway.Dispose();
 
@@ -362,13 +478,17 @@ public sealed class KompasComGatewayTests
 
 public sealed class FakePdfExporter(List<string>? callLog, PdfExportResult result) : IPdfExporter
 {
+    public bool? SynchronizeAtExport { get; private set; }
+
     public PdfExportResult Export(
         object application,
         object document,
         string sourceFilePath,
         DocumentKind kind,
-        string outputPath)
+        string outputPath,
+        Action<string>? finishPdf = null)
     {
+        SynchronizeAtExport = ((FakeKompasApplication)application).Documents.DocumentSynchronize;
         callLog?.Add("PdfExport");
         return result;
     }
@@ -378,7 +498,7 @@ public sealed class FakeKompasApplication
 {
     public FakeKompasApplication(FakeKompasDocument document)
     {
-        Documents = new(document);
+        Documents = new(this, document);
     }
 
     public bool Visible { get; set; }
@@ -386,6 +506,8 @@ public sealed class FakeKompasApplication
     public int HideMessage { get; set; }
 
     public FakeKompasDocuments Documents { get; }
+
+    public FakePdfConverter? Converter { get; init; }
 }
 
 public sealed class FakeKompasApi5(FakeKompasApplication api7)
@@ -429,9 +551,25 @@ public sealed class StubComActivator(object? instance) : IComActivator
     }
 }
 
-public sealed class FakeKompasDocuments(FakeKompasDocument document)
+public sealed class FakeKompasDocuments(FakeKompasApplication application, FakeKompasDocument document)
 {
-    public FakeKompasDocument Open(string path, bool visible, bool readOnly) => document;
+    private bool _synchronize = true;
+    public bool ForceSynchronization { get; set; }
+    public bool DocumentSynchronize
+    {
+        get => ForceSynchronization || _synchronize;
+        set => _synchronize = value;
+    }
+
+    public bool? SynchronizeAtOpen { get; private set; }
+    public int? HideMessageAtOpen { get; private set; }
+
+    public FakeKompasDocument Open(string path, bool visible, bool readOnly)
+    {
+        SynchronizeAtOpen = DocumentSynchronize;
+        HideMessageAtOpen = application.HideMessage;
+        return document;
+    }
 }
 
 public sealed class FakeKompasDocument
@@ -494,6 +632,8 @@ public sealed class FakeLayoutSheets
 
 public sealed class FakeLayoutSheet(FakeStamp stamp)
 {
+    public double LayoutStyleNumber { get; set; } = 17;
+    public string LayoutLibraryFileName { get; set; } = "Custom.lyt";
     public FakeStamp Stamp { get; } = stamp;
 }
 
@@ -539,7 +679,9 @@ public sealed class FakeStamp
         Values[cellNumber] = value;
     }
 
-    public void Update() => Updated = true;
+    public bool AcceptUpdate { get; set; } = true;
+
+    public bool Update() => Updated = AcceptUpdate;
 }
 
 public sealed class FakeStampText(
@@ -548,6 +690,8 @@ public sealed class FakeStampText(
     HashSet<int> failingAlignmentCells,
     int cellNumber)
 {
+    public int Count => 1;
+
     public string Str
     {
         get => values.GetValueOrDefault(cellNumber, string.Empty);
@@ -567,6 +711,8 @@ public sealed class FakeStampText(
 
 public sealed class FakeStampTextLine(Dictionary<int, int> alignments, int cellNumber)
 {
+    public int TextLineType => 1;
+
     public int Align
     {
         get => alignments.GetValueOrDefault(cellNumber, 1);
